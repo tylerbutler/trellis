@@ -73,11 +73,12 @@ pub struct PlannedTag {
 /// drag every other package's series tags to it.
 ///
 /// Read-only — no git ref is written and no remote is queried. Pushes supply
-/// a fetched repository-tag snapshot; local previews use local refs.
+/// a fetched snapshot of origin's series tags, which wins over local refs;
+/// local previews use local refs.
 fn plan_tags(
     workspace: &Workspace,
     force: Option<ForceMode>,
-    remote_repository_tags: &HashMap<String, String>,
+    remote_tags: &HashMap<String, String>,
 ) -> Result<Vec<PlannedTag>> {
     let existing = git_stdout(&workspace.root, &["tag", "--list"])?;
     let existing: HashSet<&str> = existing
@@ -122,12 +123,16 @@ fn plan_tags(
                 .config
                 .series_tags(&member.name, member.version(), &member.tags)
             {
-                let action = if !existing.contains(tag.as_str()) {
-                    TagAction::Create
-                } else if series_tag_is_current(workspace, member, &tag) {
-                    TagAction::UpToDate
-                } else {
-                    TagAction::Move
+                let revision = match remote_tags.get(&tag) {
+                    Some(oid) => Some(oid.as_str()),
+                    None => existing.contains(tag.as_str()).then_some(tag.as_str()),
+                };
+                let action = match revision {
+                    None => TagAction::Create,
+                    Some(revision) if series_tag_is_current(workspace, member, revision) => {
+                        TagAction::UpToDate
+                    }
+                    Some(_) => TagAction::Move,
                 };
                 claim(
                     &mut planned,
@@ -146,7 +151,7 @@ fn plan_tags(
         for tag in tags {
             reject_repository_tag_package_collision(workspace, &tag)?;
             let anchor = &workspace.members[index];
-            let action = if let Some(oid) = remote_repository_tags.get(&tag) {
+            let action = if let Some(oid) = remote_tags.get(&tag) {
                 repository_series_action(workspace, anchor, &anchor_version, &tag, oid, force)?
             } else if existing.contains(tag.as_str()) {
                 repository_series_action(
@@ -172,7 +177,8 @@ fn plan_tags(
     Ok(planned)
 }
 
-/// Does `tag` already name `member`'s current version?
+/// Does the series tag at `revision` (its name, or origin's tag object)
+/// already name `member`'s current version?
 ///
 /// The release signal is the member's manifest version stored at the tag, not
 /// the tag's position: a series tag follows its own package's releases, so an
@@ -186,9 +192,9 @@ fn plan_tags(
 fn series_tag_is_current(
     workspace: &Workspace,
     member: &crate::workspace::Member,
-    tag: &str,
+    revision: &str,
 ) -> bool {
-    manifest_version_at_revision(workspace, member, tag)
+    manifest_version_at_revision(workspace, member, revision)
         .is_ok_and(|version| version == member.version())
 }
 
@@ -472,7 +478,11 @@ pub fn create(workspace: &Workspace, options: &CreateOptions) -> Result<()> {
     } else {
         HashMap::new()
     };
-    let planned = plan_tags(workspace, options.force, &repository_oids)?;
+    let mut remote_series = repository_oids.clone();
+    if push {
+        remote_series.extend(remote_package_series_tags(workspace)?);
+    }
+    let planned = plan_tags(workspace, options.force, &remote_series)?;
     // Without a remote to reconcile, a tag that already points where it
     // should is nothing to do; with one, it may still be missing from origin.
     let targets: Vec<&PlannedTag> = planned
@@ -840,6 +850,36 @@ fn reconcile_remote_repository_series_tag(
     Ok(oids)
 }
 
+/// Origin's package series tags, for planning a push from a checkout that may
+/// have no tags (CI's default). Their objects are fetched so the manifest at
+/// each can be read; no tag ref is written. If origin moves a tag between the
+/// `ls-remote` and the fetch, the listed object can be missing; the manifest
+/// at it is then unreadable, and the plan moves the tag.
+fn remote_package_series_tags(workspace: &Workspace) -> Result<HashMap<String, String>> {
+    let tags: Vec<String> = workspace
+        .members
+        .iter()
+        .filter(|member| member.releasable())
+        .flat_map(|member| {
+            workspace
+                .config
+                .series_tags(&member.name, member.version(), &member.tags)
+        })
+        .collect();
+    if tags.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let names: Vec<&str> = tags.iter().map(String::as_str).collect();
+    let oids = remote_tag_oids(&workspace.root, &names)?;
+    if !oids.is_empty() {
+        let refs: Vec<String> = oids.keys().map(|tag| format!("refs/tags/{tag}")).collect();
+        let mut args = vec!["fetch", "--quiet", "--no-tags", "--refmap=", "origin"];
+        args.extend(refs.iter().map(String::as_str));
+        git_stdout(&workspace.root, &args)?;
+    }
+    Ok(oids)
+}
+
 /// An immutable tag: created once, fetched when origin already has it, and
 /// never rewritten. Local and remote disagreeing about what it names is a
 /// history problem trellis refuses to paper over.
@@ -933,8 +973,9 @@ fn move_series_tag(
     let member = &workspace.members[planned.member];
     let tag = &planned.tag;
     let moved = planned.action != TagAction::UpToDate;
-    if planned.kind == TagKind::RepositorySeries
-        && !moved
+    // Planned from origin's tag, which is current: adopt it rather than push
+    // over it. This also restores a tag missing from a tagless checkout.
+    if !moved
         && let Some(remote_oid) = remote_oid
         && local_tag_oid(&workspace.root, tag)?.as_deref() != Some(remote_oid)
     {
