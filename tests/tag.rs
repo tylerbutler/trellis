@@ -1528,6 +1528,63 @@ const REPO_SERIES: &str = "repository_tag_package = \"lat_cli\"\n\
 
 /// A bare repository added to `root`'s repo as `origin`. The returned remote
 /// must outlive the test.
+/// CI checkouts often have no tags. A push must then plan series tags from
+/// origin's, or every package's series tag is re-tagged at HEAD and
+/// force-pushed, including the packages that did not release.
+#[test]
+fn push_plans_series_tags_from_origin_when_local_tags_are_missing() {
+    // Fetching an exact tag also fetches the series tags on its commit, so
+    // series-only tagging is the case where trellis must restore them.
+    for package_tags in ["[\"exact\", \"minor\"]", "[\"minor\"]"] {
+        push_with_tagless_checkout(&format!("package_tags = {package_tags}"));
+    }
+}
+
+fn push_with_tagless_checkout(publish: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let remote = series_repo(root, publish);
+    let remote = remote.path();
+    trellis(root)
+        .args(["tag", "create", "--push"])
+        .assert()
+        .success();
+    let first = commit_of(root, "HEAD");
+    let delete_local_tags = || {
+        for tag in git_stdout(root, &["tag", "--list"]).lines() {
+            git(root, &["tag", "-d", tag]);
+        }
+    };
+
+    // Only lat_cli releases; the other series tags must stay on origin.
+    delete_local_tags();
+    set_version(root, "lat_cli", "0.4.0");
+    git(root, &["commit", "-qam", "lat_cli 0.4.0"]);
+    trellis(root)
+        .args(["tag", "create", "--push"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("tagged lat_cli-v0.4"))
+        .stdout(predicate::str::contains("force-pushed").not());
+    for tag in ["lat_core-v1.2", "lat_mid-v0.5", "lat_cli-v0.3"] {
+        assert_eq!(commit_of(remote, tag), first, "{tag} moved on origin");
+    }
+    assert_eq!(commit_of(remote, "lat_cli-v0.4"), commit_of(root, "HEAD"));
+
+    // A real release of lat_core still moves its series tag.
+    delete_local_tags();
+    set_version(root, "lat_core", "1.2.1");
+    git(root, &["commit", "-qam", "lat_core 1.2.1"]);
+    trellis(root)
+        .args(["tag", "create", "--push"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("moved lat_core-v1.2"))
+        .stdout(predicate::str::contains("force-pushed lat_mid").not());
+    assert_eq!(commit_of(remote, "lat_core-v1.2"), commit_of(root, "HEAD"));
+    assert_eq!(commit_of(remote, "lat_mid-v0.5"), first);
+}
+
 #[test]
 fn series_tag_moves_with_each_release_while_exact_tags_stay_put() {
     let tmp = tempfile::tempdir().unwrap();
