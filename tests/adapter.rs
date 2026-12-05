@@ -257,6 +257,9 @@ fn version_apply_bumps_the_manifest_surgically() {
     );
     assert!(read(&root.join("packages/alpha/CHANGELOG.md")).contains("Support monorepo diffs"));
 
+    // Tags point at HEAD, so the bump must be committed before it is tagged.
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "release"]);
     trellis(root)
         .args(["tag", "plan"])
         .assert()
