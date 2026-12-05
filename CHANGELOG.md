@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v1.8.1 - 2026-12-05
+
+
+### trellis
+
+#### Fixed
+
+- **Trellis now reads `[dev_dependencies]`, the dev table spelling `gleam new` writes.** Previously only `[dev-dependencies]` was read, so path dependencies declared under the underscore spelling were invisible: no graph edge for `run` ordering or `--with-dependents`, no `doctor` path checks, no `publish` rewrite, and no `pin` scan. A manifest that declares both tables is now an error, as it is for Gleam.
+
+### pin
+
+#### Security
+
+- **`pin`, `pin --check`, and `pin --update` no longer pass a dependency's `git` URL to git as an option.** Previously a URL that started with `-`, such as `--upload-pack=<cmd>`, ran `<cmd>` when trellis resolved the dependency, so a change to one member's gleam.toml could run commands on any machine or CI job that ran these commands. Such a URL now fails as an invalid repository.
+
+### doctor
+
+#### Security
+
+- **`doctor` no longer runs a command taken from a dependency's `git` URL.** Its pinned-ref check resolved each `# trellis:pin` dependency with git, and a URL such as `--upload-pack=<cmd>` ran `<cmd>`. `init` runs `doctor`, so it was affected too. Such a URL now fails as an invalid repository, reported as a warning.
+
 ## v1.8.0 - 2026-11-22
 
 
