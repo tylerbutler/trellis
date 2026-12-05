@@ -1,5 +1,0 @@
-component: pin
-kind: Security
-body: |-
-  **`pin`, `pin --check`, and `pin --update` no longer pass a dependency's `git` URL to git as an option.** Previously a URL that started with `-`, such as `--upload-pack=<cmd>`, ran `<cmd>` when trellis resolved the dependency, so a change to one member's gleam.toml could run commands on any machine or CI job that ran these commands. Such a URL now fails as an invalid repository.
-time: 2026-12-05T10:05:49.000000000-08:00

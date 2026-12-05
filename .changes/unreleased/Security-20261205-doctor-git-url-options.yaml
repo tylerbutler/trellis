@@ -1,5 +1,0 @@
-component: doctor
-kind: Security
-body: |-
-  **`doctor` no longer runs a command taken from a dependency's `git` URL.** Its pinned-ref check resolved each `# trellis:pin` dependency with git, and a URL such as `--upload-pack=<cmd>` ran `<cmd>`. `init` runs `doctor`, so it was affected too. Such a URL now fails as an invalid repository, reported as a warning.
-time: 2026-12-05T10:05:49.000000000-08:00
