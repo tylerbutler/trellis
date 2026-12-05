@@ -269,9 +269,14 @@ pub(crate) fn git_with_identity(cwd: &Path, args: &[&str]) -> Result<String> {
 /// with different commits (say a branch and a tag) is an error.
 pub fn ls_remote_commit(cwd: &Path, url: &str, refname: &str) -> Result<Option<String>> {
     // The peeled pattern is queried explicitly: ls-remote only prints the
-    // `^{}` line for an annotated tag when a pattern matches it.
+    // `^{}` line for an annotated tag when a pattern matches it. `url` comes
+    // from a manifest, so `--` keeps one like `--upload-pack=<cmd>` from
+    // being parsed as an option that runs `<cmd>`.
     let peeled = format!("{refname}^{{}}");
-    let output = git_output(cwd, &["ls-remote", "--exit-code", url, refname, &peeled])?;
+    let output = git_output(
+        cwd,
+        &["ls-remote", "--exit-code", "--", url, refname, &peeled],
+    )?;
     match output.status.code() {
         Some(0) => {}
         Some(2) => return Ok(None),
@@ -312,20 +317,22 @@ pub fn ls_remote_commit(cwd: &Path, url: &str, refname: &str) -> Result<Option<S
 
 /// Fetch a ref's history (commits only) from `url` into the local repository
 /// so ancestry can be tested. `--filter=tree:0` keeps it cheap; a server that
-/// rejects filters gets one plain retry.
+/// rejects filters gets one plain retry. `--` keeps a manifest-supplied `url`
+/// from being parsed as an option, as in [`ls_remote_commit`].
 pub fn fetch_ref(cwd: &Path, url: &str, refname: &str) -> Result<()> {
     let filtered = [
         "fetch",
         "--quiet",
         "--no-tags",
         "--filter=tree:0",
+        "--",
         url,
         refname,
     ];
     if git_stdout(cwd, &filtered).is_ok() {
         return Ok(());
     }
-    git_stdout(cwd, &["fetch", "--quiet", "--no-tags", url, refname]).map(|_| ())
+    git_stdout(cwd, &["fetch", "--quiet", "--no-tags", "--", url, refname]).map(|_| ())
 }
 
 /// Whether `ancestor` is an ancestor of (or equal to) `descendant` among
@@ -885,6 +892,19 @@ mod source_tests {
             commands <= 6,
             "{commands} Git commands for 1,000 unrelated commits"
         );
+    }
+
+    /// A dependency URL is untrusted manifest data. One shaped like an option
+    /// must reach git as a repository, or `--upload-pack` runs its command.
+    #[cfg(unix)]
+    #[test]
+    fn remote_urls_are_never_parsed_as_options() {
+        let dir = repository();
+        let marker = dir.path().join("PWNED");
+        let url = format!("--upload-pack=touch {}", marker.display());
+        assert!(ls_remote_commit(dir.path(), &url, ".").is_err());
+        assert!(fetch_ref(dir.path(), &url, ".").is_err());
+        assert!(!marker.exists(), "git ran the URL as --upload-pack");
     }
 
     #[cfg(unix)]

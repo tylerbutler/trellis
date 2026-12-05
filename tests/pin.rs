@@ -59,6 +59,43 @@ fn workspace(url: &str) -> (tempfile::TempDir, PathBuf) {
     (root, manifest)
 }
 
+/// Every command that resolves a dependency's git URL must treat it as a
+/// repository: a URL shaped like `--upload-pack=<cmd>` must not run `<cmd>`.
+#[cfg(unix)]
+#[test]
+fn option_shaped_git_urls_never_run_commands() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().join("PWNED");
+    let url = format!("--upload-pack=touch {}", marker.display());
+    let sha = "0123456789abcdef0123456789abcdef01234567";
+    write(
+        &root.path().join("gleam.toml"),
+        "[tools.trellis]\nmembers = [\"packages/*\"]\n",
+    );
+    write(
+        &root.path().join("packages/app/gleam.toml"),
+        &format!(
+            "name = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
+             pinned = {{ git = \"{url}\", ref = \"{sha}\" }} # trellis:pin .\n\
+             floating = {{ git = \"{url}\", ref = \".\" }}\n"
+        ),
+    );
+    git(root.path(), &["init", "-q", "-b", "main"]);
+    for args in [
+        &["pin"][..],
+        &["pin", "--check"],
+        &["pin", "--update"],
+        &["doctor"],
+    ] {
+        trellis(root.path()).args(args).output().unwrap();
+        assert!(
+            !marker.exists(),
+            "`trellis {}` ran the command in a git URL",
+            args.join(" ")
+        );
+    }
+}
+
 #[test]
 fn pin_rewrites_refs_records_intent_and_is_idempotent() {
     let (remote, sha) = remote_repo();
