@@ -422,7 +422,7 @@ lat_cli: 0.3.1 -> 0.3.2 (dependencies: lat_core, lat_mid)
 ```
 
 A dependent needs no fragment of its own to ripple, and a package that has one
-keeps its own, larger bump. Ripples follow `[dev-dependencies]` path deps as
+keeps its own, larger bump. Ripples follow dev-dependency path deps as
 well as `[dependencies]`. Packages excluded by `@release` never bump, and a
 ripple stops at one rather than skipping past it to its dependents. This is a
 correctness requirement rather than a convenience;

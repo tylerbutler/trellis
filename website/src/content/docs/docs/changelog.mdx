@@ -287,7 +287,7 @@ The rules:
 - A package with its own fragments keeps its own bump; a ripple never lowers
   it. `lat_cli` above is `0.4.3` from its own fragment, not `0.4.3` from the
   ripple; whichever is larger wins.
-- Ripples follow `[dev-dependencies]` path deps as well as `[dependencies]`.
+- Ripples follow dev-dependency path deps as well as `[dependencies]`.
 - A package excluded by `@release` never bumps, and a ripple stops there rather
   than skipping past it to its dependents.
 

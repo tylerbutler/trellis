@@ -47,3 +47,24 @@ fn graph_json_lists_nodes_and_edges() {
     // package_a->lat_cli
     assert_eq!(graph["edges"].as_array().unwrap().len(), 4);
 }
+
+#[test]
+fn graph_follows_the_underscore_dev_dependencies_table() {
+    // `gleam new` writes `[dev_dependencies]`; lat_cli's dev-only edge to
+    // lat_core must survive the respelling.
+    let tmp = tempfile::tempdir().unwrap();
+    common::copy_fixture_to(tmp.path());
+    let manifest = tmp.path().join("packages/lat_cli/gleam.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    common::write(
+        &manifest,
+        &text.replace("[dev-dependencies]", "[dev_dependencies]"),
+    );
+    let output = trellis(tmp.path())
+        .args(["graph", "--format", "json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let graph: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(graph["edges"].as_array().unwrap().len(), 4);
+}

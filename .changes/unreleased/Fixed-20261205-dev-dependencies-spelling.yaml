@@ -1,0 +1,5 @@
+component: trellis
+kind: Fixed
+body: |-
+  **Trellis now reads `[dev_dependencies]`, the dev table spelling `gleam new` writes.** Previously only `[dev-dependencies]` was read, so path dependencies declared under the underscore spelling were invisible: no graph edge for `run` ordering or `--with-dependents`, no `doctor` path checks, no `publish` rewrite, and no `pin` scan. A manifest that declares both tables is now an error, as it is for Gleam.
+time: 2026-12-05T09:56:53.000000000-08:00

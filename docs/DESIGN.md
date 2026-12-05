@@ -589,7 +589,7 @@ keeps both in `gleam.toml`, in the same style as
 lattice_core = { git = "https://github.com/x/lattice", ref = "4f2a9c81…", path = "packages/lattice_core" } # trellis:pin lattice_core-v1
 ```
 
-- `pin` scans `[dependencies]` and `[dev-dependencies]` of the selected
+- `pin` scans `[dependencies]` and `[dev_dependencies]` (or `[dev-dependencies]`) of the selected
   members for git requirements whose `ref` is not a full commit SHA. It
   resolves each with `git ls-remote <url> <ref>` — no clone, any host,
   authentication through git's own credential machinery — then rewrites `ref`

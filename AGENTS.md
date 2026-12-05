@@ -33,8 +33,9 @@ for everything we emit means nobody has to remember which surface uses which.
 
 Two exclusions, both formats trellis does not own:
 
-- **Gleam manifest keys.** `dev-dependencies` stays as Gleam spells it — see
-  `src/gleam.rs`, `src/rewrite.rs`, `src/commands/new.rs`.
+- **Gleam manifest keys.** Gleam accepts the dev table as `dev-dependencies`
+  or `dev_dependencies` (`gleam new` writes the second); trellis reads both —
+  see `DEV_DEPENDENCY_TABLES` in `src/gleam.rs`.
 - **CLI long flags.** `--no-update-check`, not `--no_update_check`. Kebab is the
   universal convention there and clap's default.
 

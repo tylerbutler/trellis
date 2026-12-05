@@ -79,14 +79,15 @@ fn short(sha: &str) -> &str {
     &sha[..sha.len().min(7)]
 }
 
-/// Every git requirement in `[dependencies]` and `[dev-dependencies]`.
+/// Every git requirement in `[dependencies]` and the dev table, under either
+/// spelling.
 /// A `path` key alongside `git` selects a subdirectory of the remote repo
 /// (Gleam 1.18+) and changes nothing here; a git requirement without a `ref`
 /// is skipped (gleam itself rejects it).
 fn scan_git_deps(text: &str) -> Result<Vec<GitDep>> {
     let doc: DocumentMut = text.parse().context("failed to parse gleam.toml")?;
     let mut deps = Vec::new();
-    for section in ["dependencies", "dev-dependencies"] {
+    for section in crate::gleam::DEPENDENCY_TABLES {
         let Some(table) = doc.get(section).and_then(|item| item.as_table_like()) else {
             continue;
         };
@@ -447,6 +448,18 @@ mod tests {
         assert_eq!(deps[1].name, "fork");
         assert_eq!(deps[1].section, "dev-dependencies");
         assert_eq!(deps[1].pinned, None); // "# keep" is not a pin
+    }
+
+    #[test]
+    fn scan_and_apply_use_the_underscore_dev_table() {
+        let text = text().replace("[dev-dependencies]", "[dev_dependencies]");
+        let deps = scan_git_deps(&text).unwrap();
+        assert_eq!(deps[1].name, "fork");
+        assert_eq!(deps[1].section, "dev_dependencies");
+        let (pinned, changed) =
+            apply_changes(&text, &change("dev_dependencies", "fork", SHA, Some("v2"))).unwrap();
+        assert!(changed);
+        assert!(pinned.contains(&format!("ref = \"{SHA}\" }} # keep # trellis:pin v2")));
     }
 
     #[test]
