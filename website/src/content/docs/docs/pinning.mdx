@@ -24,7 +24,7 @@ It also works with branches and tags from other tools.
 
 ## Pinning
 
-`pin` scans `[dependencies]` and `[dev-dependencies]` of the selected
+`pin` scans `[dependencies]` and `[dev_dependencies]` (or `[dev-dependencies]`) of the selected
 packages, all of them when none are named, for git requirements whose `ref` is
 not already a full commit SHA. Each ref is resolved with
 `git ls-remote <url> <ref>`, so there is no clone, any host works, and

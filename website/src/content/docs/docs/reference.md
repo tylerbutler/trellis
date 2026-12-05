@@ -491,7 +491,7 @@ Run `gleam deps download`, scoped to one package (with retry/backoff)
 
 Pin git dependency refs to commit SHAs, recording the tracked ref
 
-Rewrites each symbolic `ref` in `[dependencies]`/`[dev-dependencies]` to the commit it resolves to and records the original in a trailing `# trellis:pin <ref>` comment, ratchet-style: the dependency becomes reproducible without losing what to bump it to. Following the ref again is a deliberate, reviewable `--update` diff instead of a silent re-resolution; deleting the comment simply stops updates.
+Rewrites each symbolic `ref` in `[dependencies]` and the dev table to the commit it resolves to and records the original in a trailing `# trellis:pin <ref>` comment, ratchet-style: the dependency becomes reproducible without losing what to bump it to. Following the ref again is a deliberate, reviewable `--update` diff instead of a silent re-resolution; deleting the comment simply stops updates.
 
 **Usage:** `trellis pin [OPTIONS] [PACKAGES]...`
 

@@ -8,7 +8,7 @@ trellis\-pin \- Pin git dependency refs to commit SHAs, recording the tracked re
 .SH DESCRIPTION
 Pin git dependency refs to commit SHAs, recording the tracked ref
 .PP
-Rewrites each symbolic `ref` in `[dependencies]`/`[dev\-dependencies]` to the commit it resolves to and records the original in a trailing `# trellis:pin <ref>` comment, ratchet\-style: the dependency becomes reproducible without losing what to bump it to. Following the ref again is a deliberate, reviewable `\-\-update` diff instead of a silent re\-resolution; deleting the comment simply stops updates.
+Rewrites each symbolic `ref` in `[dependencies]` and the dev table to the commit it resolves to and records the original in a trailing `# trellis:pin <ref>` comment, ratchet\-style: the dependency becomes reproducible without losing what to bump it to. Following the ref again is a deliberate, reviewable `\-\-update` diff instead of a silent re\-resolution; deleting the comment simply stops updates.
 .SH OPTIONS
 .TP
 \fB\-C\fR, \fB\-\-directory\fR \fI<DIR>\fR

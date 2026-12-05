@@ -6,6 +6,17 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// The two spellings Gleam accepts for the dev-dependency table. `gleam new`
+/// writes the second; a manifest with both is an error, for gleam as here.
+pub const DEV_DEPENDENCY_TABLES: [&str; 2] = ["dev-dependencies", "dev_dependencies"];
+
+/// Every dependency table a Gleam manifest can declare.
+pub const DEPENDENCY_TABLES: [&str; 3] = [
+    "dependencies",
+    DEV_DEPENDENCY_TABLES[0],
+    DEV_DEPENDENCY_TABLES[1],
+];
+
 #[derive(Debug, Clone)]
 pub struct GleamManifest {
     pub name: String,
@@ -21,7 +32,7 @@ pub struct GleamManifest {
 pub struct Dependency {
     pub name: String,
     pub requirement: Requirement,
-    /// True if declared under `[dev-dependencies]`.
+    /// True if declared under `[dev-dependencies]` or `[dev_dependencies]`.
     pub dev: bool,
 }
 
@@ -44,7 +55,7 @@ struct RawManifest {
     version: String,
     #[serde(default)]
     dependencies: BTreeMap<String, RawDep>,
-    #[serde(default, rename = "dev-dependencies")]
+    #[serde(default, rename = "dev-dependencies", alias = "dev_dependencies")]
     dev_dependencies: BTreeMap<String, RawDep>,
     tools: Option<toml::Table>,
 }
@@ -186,6 +197,24 @@ mod tests {
                 ("lattice_testing", "../lattice_testing", true),
             ]
         );
+    }
+
+    #[test]
+    fn parses_the_underscore_dev_dependencies_table() {
+        // Gleam accepts both spellings; `gleam new` writes this one.
+        let manifest = GleamManifest::parse(
+            "name = \"app\"\n[dev_dependencies]\nhelper = { path = \"../helper\" }\n",
+        )
+        .unwrap();
+        let paths: Vec<_> = manifest.path_deps().collect();
+        assert_eq!(paths, vec![("helper", "../helper", true)]);
+    }
+
+    #[test]
+    fn rejects_both_dev_dependencies_tables() {
+        // Gleam refuses this manifest too, so there is no merge to define.
+        let text = "name = \"app\"\n[dev-dependencies]\na = \"1.0.0\"\n[dev_dependencies]\nb = \"1.0.0\"\n";
+        assert!(GleamManifest::parse(text).is_err());
     }
 
     #[test]

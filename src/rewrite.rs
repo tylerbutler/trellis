@@ -36,8 +36,8 @@ pub fn hex_requirement(version: &str, mode: PathDepRequirement) -> Result<String
     })
 }
 
-/// Rewrite every path dep in `[dependencies]` (and Hex-published ones in
-/// `[dev-dependencies]`) to its Hex requirement. `hex_versions` maps workspace
+/// Rewrite every path dep in `[dependencies]` (and Hex-published ones in the
+/// dev table, under either spelling) to its Hex requirement. `hex_versions` maps workspace
 /// member name -> current version, for members whose release lifecycle is
 /// `hex` (see [`crate::config::ReleaseLifecycle`]). A `[dependencies]` path
 /// dep with no entry there is a hard error — the published package could
@@ -51,7 +51,7 @@ pub fn rewrite_path_deps(
     let mut doc: DocumentMut = text.parse().context("failed to parse gleam.toml")?;
     let mut rewrites = Vec::new();
 
-    for section in ["dependencies", "dev-dependencies"] {
+    for section in crate::gleam::DEPENDENCY_TABLES {
         let Some(table) = doc
             .get_mut(section)
             .and_then(|item| item.as_table_like_mut())
@@ -166,6 +166,19 @@ mod tests {
         assert_eq!(rewrites.len(), 1);
         assert!(rewritten.contains("lat_core = \"== 1.2.0\""));
         assert!(rewritten.contains("test_helpers = { path = \"../test_helpers\" }"));
+    }
+
+    #[test]
+    fn rewrites_path_deps_in_the_underscore_dev_table() {
+        let text = "name = \"app\"\n[dev_dependencies]\nlat_core = { path = \"../lat_core\" }\n";
+        let (rewritten, rewrites) = rewrite_path_deps(
+            text,
+            &versions(&[("lat_core", "1.2.0")]),
+            PathDepRequirement::Exact,
+        )
+        .unwrap();
+        assert_eq!(rewrites.len(), 1);
+        assert!(rewritten.contains("lat_core = \"== 1.2.0\""));
     }
 
     #[test]

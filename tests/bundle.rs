@@ -726,6 +726,13 @@ fn bundle_merges_identical_requirements_and_promotes_dev_dependencies() {
 
 #[test]
 fn bundle_keeps_hex_members_external_and_rebases_private_dev_dependencies() {
+    // Gleam accepts both spellings of the dev table; `gleam new` writes the second.
+    for dev_table in ["dev-dependencies", "dev_dependencies"] {
+        rebases_private_dev_dependencies(dev_table);
+    }
+}
+
+fn rebases_private_dev_dependencies(dev_table: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     workspace(root);
@@ -751,7 +758,7 @@ fn bundle_keeps_hex_members_external_and_rebases_private_dev_dependencies() {
     let text = fs::read_to_string(&a).unwrap();
     write(
         &a,
-        &format!("{text}[dev-dependencies]\ntest_helper = {{ path = \"../test_helper\" }}\n"),
+        &format!("{text}[{dev_table}]\ntest_helper = {{ path = \"../test_helper\" }}\n"),
     );
     let fake = fake_gleam(root, "never");
     publish(root, &fake).assert().success();
@@ -762,7 +769,7 @@ fn bundle_keeps_hex_members_external_and_rebases_private_dev_dependencies() {
         Some(">= 1.0.0 and < 2.0.0")
     );
     assert!(!root.join("published-src/lib_c.gleam").exists());
-    let dev = published["dev-dependencies"]["test_helper"]["path"]
+    let dev = published[dev_table]["test_helper"]["path"]
         .as_str()
         .unwrap();
     assert!(Path::new(dev).is_absolute());

@@ -316,8 +316,11 @@ pub fn prepare(workspace: &Workspace, publisher: usize, bundled: &[usize]) -> Re
         runtime.insert(name, value(requirement));
     }
     doc["dependencies"] = Item::Table(runtime);
-    if let Some(dev) = doc
-        .get_mut("dev-dependencies")
+    let dev_table = crate::gleam::DEV_DEPENDENCY_TABLES
+        .into_iter()
+        .find(|table| doc.contains_key(table));
+    if let Some(dev) = dev_table
+        .and_then(|table| doc.get_mut(table))
         .and_then(Item::as_table_like_mut)
     {
         for name in &result.packages {
