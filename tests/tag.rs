@@ -750,6 +750,120 @@ fn release_assets_require_an_unambiguous_package_and_existing_files_before_taggi
     assert!(git_stdout(root, &["tag", "--list"]).is_empty());
 }
 
+/// A repository with origin and the GitHub mock, where origin already has
+/// `lat_core-v1.2.0` (with message `message`) at the initial commit and the
+/// local repository does not.
+fn package_release_repo(root: &std::path::Path, message: &str) -> (tempfile::TempDir, String) {
+    copy_fixture_to(root);
+    init_repo(root);
+    let remote = bare_origin(root);
+    let api = common::mock_github(root);
+    git(root, &["tag", "-a", "lat_core-v1.2.0", "-m", message]);
+    git(root, &["push", "-q", "origin", "lat_core-v1.2.0"]);
+    git(root, &["tag", "-d", "lat_core-v1.2.0"]);
+    (remote, api)
+}
+
+const PACKAGE_DRAFT: [&str; 6] = [
+    "tag",
+    "create",
+    "--github-release",
+    "--package",
+    "lat_core",
+    "--draft",
+];
+
+#[test]
+fn package_release_refuses_an_origin_tag_at_another_revision() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (_remote, api) = package_release_repo(root, "released");
+    write(&root.join("later.txt"), "later\n");
+    git(root, &["add", "later.txt"]);
+    git(root, &["commit", "-qm", "later"]);
+
+    trellis_github(root, &api)
+        .args(PACKAGE_DRAFT)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "tag `lat_core-v1.2.0` does not identify the qualified revision at HEAD",
+        ));
+    assert_eq!(
+        git_stdout(root, &["tag", "--list"]),
+        "",
+        "no tag may be written"
+    );
+    assert!(!root.join(".fake/release-lat_core-v1.2.0").exists());
+}
+
+#[test]
+fn package_release_refuses_local_and_origin_tags_that_differ() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (_remote, api) = package_release_repo(root, "origin's tag");
+    git(root, &["tag", "-a", "lat_core-v1.2.0", "-m", "local tag"]);
+
+    trellis_github(root, &api)
+        .args(PACKAGE_DRAFT)
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "tag `lat_core-v1.2.0` points to different objects locally and on origin",
+        ));
+    assert!(!root.join(".fake/release-lat_core-v1.2.0").exists());
+}
+
+/// Staging and finalizing usually run in different CI jobs, and a fresh clone
+/// has no tags: finalizing must fetch origin's tag, not create and push its own.
+#[test]
+fn package_release_finalizes_a_draft_from_a_clone_without_the_tag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    init_repo(root);
+    let _remote = bare_origin(root);
+    let api = common::mock_github(root);
+    let head = commit_of(root, "HEAD");
+    trellis_github(root, &api)
+        .args(PACKAGE_DRAFT)
+        .assert()
+        .success();
+    let file = root.join(".fake/release-lat_core-v1.2.0");
+    let release = || -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    assert_eq!(release()["target_commitish"], head.as_str());
+
+    // trellis 1.8.1 sent and recorded the revision with a trailing newline;
+    // its drafts must still finalize.
+    let mut staged = release();
+    staged["target_commitish"] = serde_json::json!(format!("{head}\n"));
+    let body = staged["body"].as_str().unwrap().replace(
+        &format!("\"revision\":\"{head}\""),
+        &format!("\"revision\":\"{head}\\n\""),
+    );
+    assert!(
+        body.contains("\\n\""),
+        "no revision in the release body: {body}"
+    );
+    staged["body"] = serde_json::json!(body);
+    write(&file, &staged.to_string());
+
+    let origin_tag = git_stdout(root, &["rev-parse", "lat_core-v1.2.0"]);
+    git(root, &["tag", "-d", "lat_core-v1.2.0"]);
+    trellis_github(root, &api)
+        .args(&PACKAGE_DRAFT[..5])
+        .arg("--finalize")
+        .assert()
+        .success();
+    assert_eq!(
+        git_stdout(root, &["rev-parse", "lat_core-v1.2.0"]),
+        origin_tag
+    );
+    assert_eq!(release()["draft"], false);
+}
+
 #[test]
 fn release_assets_stage_then_finalize_idempotently_at_the_qualified_revision() {
     let tmp = tempfile::tempdir().unwrap();

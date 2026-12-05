@@ -249,7 +249,8 @@ impl GitHubClient {
         }
         let body = release.and_then(|r| r.body.as_deref()).unwrap_or("");
         let mut intent = if let Some(intent) = recorded_intent(body)? {
-            if intent.revision != request.revision {
+            // trellis 1.8.1 and earlier recorded the revision with a newline.
+            if intent.revision.trim() != request.revision {
                 bail!("release does not identify the qualified revision at HEAD");
             }
             intent

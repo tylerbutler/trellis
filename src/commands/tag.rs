@@ -652,7 +652,9 @@ fn create_package_release(
     if !options.draft {
         primary_latest_target(workspace, &github)?;
     }
-    let revision = git_stdout(&workspace.root, &["rev-parse", "HEAD^{commit}"])?;
+    let revision = git_stdout(&workspace.root, &["rev-parse", "HEAD^{commit}"])?
+        .trim()
+        .to_string();
     if manifest_version_at_revision(workspace, member, "HEAD")? != member.version() {
         bail!(
             "package version differs from the qualified revision at HEAD; commit it before release"
@@ -669,9 +671,11 @@ fn create_package_release(
         &workspace.root,
         &["ls-remote", "--tags", "origin", &reference, &peeled],
     )?;
+    // ls-remote prints `<oid>\t<refname>`; key by refname for the lookups.
     let remote: HashMap<_, _> = remote
         .lines()
         .filter_map(|line| line.split_once('\t'))
+        .map(|(oid, refname)| (refname, oid))
         .collect();
     let remote_commit = remote
         .get(peeled.as_str())
@@ -688,7 +692,7 @@ fn create_package_release(
             &workspace.root,
             &["rev-parse", &format!("{reference}^{{commit}}")],
         )?;
-        if commit != revision {
+        if commit.trim() != revision {
             bail!(
                 "tag `{}` does not identify the qualified revision at HEAD",
                 planned.tag
