@@ -1,0 +1,5 @@
+component: doctor
+kind: Fixed
+body: |-
+  **`doctor` no longer reports a Hex or git manifest.toml entry that shares a member's name as a stale lock.** It reported an error such as "locks `core` at 1.0.0 but its gleam.toml says 1.1.0" for a member that uses the published release of another member, and `doctor --fix` wrote the wrong version into that entry. Now the check and the fix apply only to entries with `source = "local"`.
+time: 2026-12-05T10:42:18.000000000-08:00

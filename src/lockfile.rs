@@ -24,14 +24,16 @@ pub(crate) fn set_str_keep_decor(value: &mut Value, new: &str) {
     *value = replacement;
 }
 
-/// Update `packages[].version` for every entry whose name appears in
-/// `versions` and whose locked version differs. Returns the new text and what
-/// changed; the text is unchanged when nothing needed patching.
+/// Update `packages[].version` for every locally sourced entry whose name
+/// appears in `versions` and whose locked version differs. A Hex or git entry
+/// of the same name is a release, locked with its own checksum or commit, so
+/// it is left alone. Returns the new text and what changed; the text is
+/// unchanged when nothing needed patching.
 pub fn patch_locked_versions(
     text: &str,
     versions: &BTreeMap<String, String>,
 ) -> Result<(String, Vec<PatchedEntry>)> {
-    patch_packages(text, "version", false, versions)
+    patch_packages(text, "version", "local", versions)
 }
 
 /// Update `packages[].commit` for every git-sourced entry whose name appears
@@ -42,16 +44,17 @@ pub fn patch_locked_commits(
     text: &str,
     commits: &BTreeMap<String, String>,
 ) -> Result<(String, Vec<PatchedEntry>)> {
-    patch_packages(text, "commit", true, commits)
+    patch_packages(text, "commit", "git", commits)
 }
 
 /// Walk `packages` in either shape gleam writes — the inline-array form
 /// `packages = [ { name = ..., version = ... }, … ]` or `[[packages]]`
-/// tables — and set `key` from `wanted` on every named entry that differs.
+/// tables — and set `key` from `wanted` on every named entry from `source`
+/// that differs.
 fn patch_packages(
     text: &str,
     key: &str,
-    git_only: bool,
+    source: &str,
     wanted: &BTreeMap<String, String>,
 ) -> Result<(String, Vec<PatchedEntry>)> {
     let mut doc: DocumentMut = text.parse().context("failed to parse manifest.toml")?;
@@ -63,7 +66,7 @@ fn patch_packages(
         let Some(new) = wanted.get(name) else {
             return;
         };
-        if git_only && table.get("source").and_then(|item| item.as_str()) != Some("git") {
+        if table.get("source").and_then(|item| item.as_str()) != Some(source) {
             return;
         }
         let name = name.to_string();
@@ -173,9 +176,33 @@ mod tests {
         assert_eq!(patched_text, text.replace("\"1.2.0\"", "\"1.3.0\""));
     }
 
+    /// A member used from Hex or git (an example app on the published
+    /// package) is locked to that release; a local bump must not touch it.
+    #[test]
+    fn patches_only_locally_sourced_versions() {
+        let text = concat!(
+            "packages = [\n",
+            "  { name = \"core\", version = \"1.0.0\", source = \"hex\", outer_checksum = \"AAAA\" },\n",
+            "  { name = \"mid\", version = \"1.0.0\", source = \"git\", repo = \"https://example.com/m\", commit = \"aaaa\" },\n",
+            "  { name = \"cli\", version = \"1.0.0\", source = \"local\", path = \"../cli\" },\n",
+            "]\n",
+        );
+        let wanted = versions(&[("core", "1.1.0"), ("mid", "1.1.0"), ("cli", "1.1.0")]);
+        let (patched_text, patched) = patch_locked_versions(text, &wanted).unwrap();
+        let names: Vec<&str> = patched.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["cli"]);
+        assert_eq!(
+            patched_text,
+            text.replace(
+                "\"1.0.0\", source = \"local\"",
+                "\"1.1.0\", source = \"local\""
+            )
+        );
+    }
+
     #[test]
     fn no_change_when_versions_already_match() {
-        let text = "packages = [ { name = \"a\", version = \"1.0.0\" } ]\n";
+        let text = "packages = [ { name = \"a\", version = \"1.0.0\", source = \"local\" } ]\n";
         let (patched_text, patched) =
             patch_locked_versions(text, &versions(&[("a", "1.0.0")])).unwrap();
         assert!(patched.is_empty());
@@ -184,7 +211,7 @@ mod tests {
 
     #[test]
     fn patches_array_of_tables_form() {
-        let text = "[[packages]]\nname = \"a\"\nversion = \"1.0.0\"\n";
+        let text = "[[packages]]\nname = \"a\"\nversion = \"1.0.0\"\nsource = \"local\"\n";
         let (patched_text, patched) =
             patch_locked_versions(text, &versions(&[("a", "2.0.0")])).unwrap();
         assert_eq!(patched.len(), 1);
