@@ -1,5 +1,0 @@
-component: tag
-kind: Fixed
-body: |-
-  **`tag create --push` no longer moves the series tags of packages that did not release when the checkout has no tags.** Trellis decided whether a package series tag was current from local tags only. In a checkout without tags, such as `actions/checkout` without `fetch-depth: 0`, it re-tagged every package's series tags at HEAD and force-pushed them. Now a push reads origin's series tags and moves only the ones whose package released.
-time: 2026-12-05T10:38:32.000000000-08:00

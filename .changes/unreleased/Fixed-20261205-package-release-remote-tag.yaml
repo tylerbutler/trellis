@@ -1,5 +1,0 @@
-component: tag
-kind: Fixed
-body: |-
-  **`tag create --github-release --package` checks the tag on origin and finalizes from a clone that lacks it.** Trellis read the `git ls-remote` output with the wrong key, so it never saw the tag on origin. It did not stop when origin's tag pointed at another commit or at a different tag object. Where it should have fetched origin's tag, it created its own and failed on push, so a `--finalize` in a fresh CI checkout failed after a `--draft` in another job. Trellis also sent GitHub the release commit with a trailing newline. Drafts staged by earlier versions still finalize.
-time: 2026-12-05T10:29:55.000000000-08:00
