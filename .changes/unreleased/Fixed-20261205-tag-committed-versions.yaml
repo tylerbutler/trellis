@@ -1,0 +1,5 @@
+component: tag
+kind: Fixed
+body: |-
+  **`tag plan`, `tag create`, and `release bootstrap` refuse a version that HEAD does not commit.** New tags point at HEAD, but trellis took each version from the working tree. So an uncommitted version bump put a tag such as `lat_core-v1.3.0` on a commit whose manifest still said 1.2.0, and exact tags are never rewritten. Now these commands stop and name the package, its working-tree version, and its version at HEAD. Commit the bump, then tag.
+time: 2026-12-05T10:24:16.000000000-08:00

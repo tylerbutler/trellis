@@ -1,0 +1,5 @@
+component: tag
+kind: Fixed
+body: |-
+  **Tagging works in a workspace below the repository root.** Trellis read committed manifests and changelogs at paths relative to the repository root, not the workspace root. In such a workspace, `tag create` moved every package series tag on every run, failed when a repository series was configured, and gave GitHub Releases no changelog notes. `tag create --github-release --package` also failed.
+time: 2026-12-05T10:24:16.000000000-08:00

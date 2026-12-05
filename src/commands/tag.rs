@@ -259,7 +259,9 @@ fn manifest_version_at_revision(
     revision: &str,
 ) -> Result<String> {
     let manifest = anchor_manifest_path(workspace, anchor);
-    let object = format!("{revision}:{manifest}");
+    // `./` makes the path relative to the workspace root git runs in, not to
+    // the repository root, which differs when the workspace is a subdirectory.
+    let object = format!("{revision}:./{manifest}");
     let text = git_stdout(&workspace.root, &["show", &object]).with_context(|| {
         format!("cannot read repository tag anchor manifest `{manifest}` at revision `{revision}`")
     })?;
@@ -291,10 +293,12 @@ fn repository_series_action(
         &["rev-parse", "--verify", &format!("{revision}^{{commit}}")],
     )?;
     let commit = commit.trim();
+    // Relative to the workspace root, like the `git log` pathspec below; a
+    // `--full-tree` lookup would miss it in a workspace below the repo root.
     let path = format!(":(literal){manifest}");
     let entry = git_stdout(
         &workspace.root,
-        &["ls-tree", "--full-tree", "--name-only", commit, "--", &path],
+        &["ls-tree", "--name-only", commit, "--", &path],
     )
     .with_context(|| format!("cannot inspect anchor manifest `{manifest}` at tag `{tag}`"))?;
     if entry.is_empty() {
@@ -357,11 +361,45 @@ fn repository_series_action(
     })
 }
 
+/// A new or moved tag points at HEAD, so the version it names must be the one
+/// HEAD commits: an uncommitted bump would tag a commit that still says the
+/// old version, and an exact tag is never rewritten. Up-to-date tags write
+/// nothing, and the repository tag already reads its version from HEAD.
+fn refuse_uncommitted_versions<'a>(
+    workspace: &Workspace,
+    planned: impl IntoIterator<Item = &'a PlannedTag>,
+) -> Result<()> {
+    for planned in planned {
+        if planned.action == TagAction::UpToDate || planned.kind == TagKind::RepositorySeries {
+            continue;
+        }
+        let member = &workspace.members[planned.member];
+        let committed = match manifest_version_at_revision(workspace, member, "HEAD") {
+            Ok(version) => version,
+            Err(err) => bail!(
+                "`{}` has no readable version at HEAD ({}); commit it before tagging",
+                member.name,
+                err.root_cause()
+            ),
+        };
+        if committed != planned.version {
+            bail!(
+                "`{}` is {} in the working tree but {committed} at HEAD; commit the version \
+                 before tagging",
+                member.name,
+                planned.version
+            );
+        }
+    }
+    Ok(())
+}
+
 pub fn plan(workspace: &Workspace, json: bool, force: Option<ForceMode>) -> Result<()> {
     let pending: Vec<PlannedTag> = plan_tags(workspace, force, &HashMap::new())?
         .into_iter()
         .filter(|planned| planned.action != TagAction::UpToDate)
         .collect();
+    refuse_uncommitted_versions(workspace, &pending)?;
     if json {
         let document = TagPlanDocument {
             schema: TagPlanDocument::SCHEMA,
@@ -445,6 +483,7 @@ pub fn create(workspace: &Workspace, options: &CreateOptions) -> Result<()> {
         crate::status!("every releasable package version is already tagged");
         return Ok(());
     }
+    refuse_uncommitted_versions(workspace, targets.iter().copied())?;
 
     // Resolved once, up front: a missing token or non-GitHub origin should
     // fail before any tag is created or pushed, not between two of them.
@@ -709,7 +748,7 @@ fn create_package_release(
     } else {
         format!("{}/CHANGELOG.md", member.rel_path)
     };
-    let output = git_output(&workspace.root, &["show", &format!("HEAD:{changelog}")])?;
+    let output = git_output(&workspace.root, &["show", &format!("HEAD:./{changelog}")])?;
     let notes = if output.status.success() {
         changelog_section(std::str::from_utf8(&output.stdout)?, member.version())
     } else {

@@ -1204,6 +1204,8 @@ fn a_prerelease_moves_no_series_tag() {
         .args(["version", "apply", "--pre", "rc"])
         .assert()
         .success();
+    common::git(root, &["add", "."]);
+    common::git(root, &["commit", "-qm", "release"]);
 
     let output = trellis(root)
         .args(["tag", "plan", "--json"])

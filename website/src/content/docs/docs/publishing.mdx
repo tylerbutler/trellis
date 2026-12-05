@@ -282,6 +282,10 @@ as `release pr`) also creates a GitHub Release per *exact* tag, with the
 matching CHANGELOG section as the body. `--dry-run` reports every tag, push,
 and release it would perform without doing any of them.
 
+New tags point at HEAD, so both commands refuse a package whose version in
+the working tree differs from the version HEAD commits. Commit the version
+bump first.
+
 Each entry in a package's `package_tags` falls into one of two lifecycles:
 
 - **Exact tags** (`{name}-v{version}`) are immutable. They are created once,

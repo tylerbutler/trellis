@@ -1070,6 +1070,80 @@ fn scoped_release_rejects_a_conflicting_recorded_revision_and_ambiguous_exact_ta
         .stderr(predicate::str::contains("ambiguous"));
 }
 
+/// A new tag points at HEAD, so the version it names must be the one HEAD
+/// commits. An exact tag is never rewritten, so a wrong one is permanent.
+#[test]
+fn tag_refuses_versions_head_does_not_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    init_repo(root);
+    set_version(root, "lat_mid", "0.6.0"); // HEAD still says 0.5.0
+    for args in [["tag", "plan"], ["tag", "create"], ["release", "bootstrap"]] {
+        trellis(root)
+            .args(args)
+            .assert()
+            .failure()
+            .stderr(predicate::str::contains(
+                "`lat_mid` is 0.6.0 in the working tree but 0.5.0 at HEAD",
+            ));
+    }
+    assert_eq!(
+        git_stdout(root, &["tag", "--list"]),
+        "",
+        "no tag may be written"
+    );
+
+    // A package HEAD does not have at all is refused the same way.
+    git(root, &["checkout", "--", "."]);
+    write(
+        &root.join("packages/lat_new/gleam.toml"),
+        "name = \"lat_new\"\nversion = \"0.1.0\"\n",
+    );
+    trellis(root)
+        .args(["tag", "create"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "`lat_new` has no readable version at HEAD",
+        ));
+    assert_eq!(
+        git_stdout(root, &["tag", "--list"]),
+        "",
+        "no tag may be written"
+    );
+}
+
+/// Git reads `<rev>:<path>` from the repository root, so a workspace below it
+/// must still find its committed manifests — for the HEAD check, and for
+/// telling an unchanged series tag from one that has to move.
+#[test]
+fn tagging_reads_committed_versions_below_the_repository_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("gleam");
+    copy_fixture_to(&root);
+    write(
+        &root.join("gleam.toml"),
+        &format!(
+            "[tools.trellis]\nmembers = [\"packages/*\", \"examples/*\"]\n\
+             exclude = {{ \"@release\" = [\"examples/*\"] }}\n\n\
+             [tools.trellis.publish]\npackage_tags = [\"exact\", \"minor\"]\n{REPO_SERIES}\n"
+        ),
+    );
+    init_repo(tmp.path());
+    trellis(&root)
+        .args(["tag", "create"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("tagged lat_mid-v0.5"))
+        .stdout(predicate::str::contains("tagged repo-v0.3"));
+    trellis(&root)
+        .args(["tag", "plan"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("already tagged"));
+}
+
 #[test]
 fn tag_plan_lists_untagged_versions_and_create_tags_them() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1801,10 +1875,13 @@ fn repository_series_uses_committed_anchor_version_not_worktree_edits() {
 
     set_version(root, "lat_cli", "0.4.0");
     trellis(root)
-        .args(["tag", "plan"])
+        .args(["tag", "create"])
         .assert()
-        .success()
-        .stdout(predicate::str::contains("repo-v0.4").not());
+        .failure()
+        .stdout(predicate::str::contains("repo-v0.4").not())
+        .stderr(predicate::str::contains(
+            "`lat_cli` is 0.4.0 in the working tree but 0.3.1 at HEAD",
+        ));
     assert_eq!(commit_of(root, "repo-v0.3"), tagged);
 }
 
