@@ -30,35 +30,35 @@ inherits = "release"
 lto = "thin"
 
 [dependencies]
-anyhow = "1.0.103"
-clap = { version = "4.6.1", features = ["derive", "string"] }
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive", "string"] }
 # `unstable-dynamic` (the `env`/`engine` modules powering runtime completion) is
 # semver-exempt: a patch release inside 4.6.x may break the API. The committed
 # Cargo.lock plus clippy `-D warnings` in CI is the guard — breakage surfaces as
 # a red dependency-bump PR, not in a user's shell. Floored at 4.6.7 for the
 # PowerShell `pwsh` detection fix, which the windows-msvc target needs.
-clap_complete = { version = "4.6.7", features = ["unstable-dynamic"] }
+clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 clap-markdown = "0.1.5"
-clap_mangen = "0.3.0"
-glob = "0.3.3"
-globset = "0.4.18"
-ignore = "0.4.31"
+clap_mangen = "0.3.4"
+glob = "0.3.4"
+globset = "0.4.22"
+ignore = "0.4.35"
 indicatif = { version = "0.18.6", default-features = false, features = ["unicode-width"] }
-minijinja = "2.21.0"
-regex = "1.13.1"
+minijinja = { version = "3.1.0", features = ["serde"] }
+regex = "1.13.2"
 semver = "1.0.28"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 # Pure-Rust rustls (via the ureq we already depend on) instead of the default
 # native-tls, so release binaries stay OpenSSL-free per the zero-runtime-deps promise.
 tiny-update-check = { version = "1.1.3", default-features = false, features = ["rustls", "do-not-track", "response-body"] }
-toml = "1.1.2"
-toml_edit = "0.25.12"
+toml = "1.2.3+spec-1.1.0"
+toml_edit = "0.25.21+spec-1.1.0"
 tempfile = "3.27.0"
-ureq = { version = "3.3.0", features = ["json"] }
+ureq = { version = "3.6.0", features = ["json"] }
 serde_ignored = "0.1.14"
-saphyr-parser = "0.0.12"
-sha2 = "0.10.9"
+saphyr-parser = "0.4.1"
+sha2 = "0.11.3"
 regex-automata = { version = "0.4.19", default-features = false, features = ["std", "syntax", "dfa-build", "dfa-search"] }
 
 [dev-dependencies]
