@@ -10,6 +10,15 @@ use std::path::Path;
 
 const MARKER: &str = "<!-- trellis.release_assets/1\n";
 
+fn asset_digest(hash: Sha256) -> String {
+    let hex = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("sha256:{hex}")
+}
+
 pub struct LocalAsset {
     pub name: String,
     digest: String,
@@ -57,7 +66,7 @@ impl LocalAsset {
         }
         Ok(Self {
             name,
-            digest: format!("sha256:{:x}", hash.finalize()),
+            digest: asset_digest(hash),
             file,
         })
     }
@@ -463,7 +472,7 @@ impl GitHubClient {
             }
             hash.update(&buffer[..count]);
         }
-        Ok(format!("sha256:{:x}", hash.finalize()) == digest)
+        Ok(asset_digest(hash) == digest)
     }
 
     fn reconcile_asset(&self, release: u64, local: &LocalAsset, replace: bool) -> Result<()> {

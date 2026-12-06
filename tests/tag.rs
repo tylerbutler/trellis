@@ -887,6 +887,10 @@ fn release_assets_stage_then_finalize_idempotently_at_the_qualified_revision() {
     assert_eq!(release()["prerelease"], false);
     assert!(release()["body"].as_str().unwrap().contains("- initial"));
     assert_eq!(release()["assets"][0]["name"], "sbom.json");
+    assert_eq!(
+        release()["assets"][0]["digest"],
+        "sha256:2e01b8740d2b1c7ff47487ab94ff0f7f4d2853f3d985cd6d7e381c4aa5ef9afa"
+    );
     assert_eq!(git_stdout(root, &["tag", "--list"]), "lat_core-v1.2.0");
     trellis_github(root, &api)
         .args(["tag", "create", "--github-release"])

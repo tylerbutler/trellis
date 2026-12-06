@@ -132,7 +132,7 @@ pub(super) fn route(
         release["next_asset_id"] = json!(id + 1);
         let asset = json!({
             "id": id, "name": name, "state": "uploaded",
-            "digest": format!("sha256:{:x}", Sha256::digest(body)),
+            "digest": format!("sha256:{}", Sha256::digest(body).iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
         });
         release["assets"]
             .as_array_mut()

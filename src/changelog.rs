@@ -678,7 +678,7 @@ fn render_kinds(
             env,
             config.kind_format(),
             "kind_format",
-            minijinja::context! { kind => kind.label, category, name, version },
+            minijinja::context! { kind => &kind.label, category, name, version },
         )?);
         out.push('\n');
         out.push('\n');
@@ -688,13 +688,13 @@ fn render_kinds(
                 &config.change_format,
                 "change_format",
                 minijinja::context! {
-                    body => fragment.body,
-                    kind => fragment.kind,
+                    body => &fragment.body,
+                    kind => &fragment.kind,
                     category,
                     name,
                     version,
                     commit => fragment.source.as_ref().map(|source| source.commit.as_str()),
-                    issues => fragment.source.as_ref().map(|source| source.issues.as_slice()).unwrap_or_default(),
+                    issues => minijinja::value::Serde(fragment.source.as_ref().map(|source| source.issues.as_slice()).unwrap_or_default()),
                 },
             )?);
             out.push('\n');
