@@ -9,14 +9,14 @@ import Callout from "../../../components/Callout.astro";
 an arbitrary command in each selected package. Both work from anywhere inside the
 workspace.
 
-```txt wrap
-trellis run <task> [pkgs...] [--since <ref>] [--with-dependents]
-                   [--path <glob>] [--exclude-path <glob>]
-                   [--target erlang|javascript|all] [--strict] [--check]
-                   [--serial] [--keep-going] [--jobs N]
-trellis exec [pkgs...] [--since <ref>] [--path <glob>] [--exclude-path <glob>]
-                   [--serial] [--keep-going] [--jobs N] -- <command...>
+Start with the built-in test task:
+
+```sh
+trellis run test
 ```
+
+For the full syntax and options, see the CLI reference for
+[`run`](/docs/reference/#trellis-run) and [`exec`](/docs/reference/#trellis-exec).
 
 ## Built-in tasks
 

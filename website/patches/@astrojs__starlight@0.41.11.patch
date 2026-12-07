@@ -1,0 +1,12 @@
+diff --git a/components/MobileMenuToggle.astro b/components/MobileMenuToggle.astro
+index 0686d1354d38928f651c37b868e13d24b651259d..3844d539ae04095f01939ec0c04ce0e817b4e3a4 100644
+--- a/components/MobileMenuToggle.astro
++++ b/components/MobileMenuToggle.astro
+@@ -35,6 +35,7 @@ import Icon from '../user-components/Icon.astro';
+ 
+ 		setExpanded(expanded: boolean) {
+ 			this.setAttribute('aria-expanded', String(expanded));
++			this.btn.setAttribute('aria-expanded', String(expanded));
+ 			document.body.toggleAttribute('data-mobile-menu-expanded', expanded);
+ 			// Trap keyboard focus inside the header and menu when the menu is expanded.
+ 			document.querySelectorAll<HTMLElement>('.main-frame, .sl-skip-link').forEach((el) => {

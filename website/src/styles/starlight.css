@@ -440,7 +440,7 @@ h1[data-page-title] {
 
   .sl-markdown-content .configuration_keys tr {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-columns: minmax(0, 1fr);
     border-bottom: 1px solid var(--line-soft);
   }
 
@@ -450,6 +450,7 @@ h1[data-page-title] {
   }
 
   .sl-markdown-content .configuration_keys td:nth-child(2) {
+    padding-block: 0 var(--sp-xs);
     color: var(--muted);
     font-size: var(--text-fine);
   }
