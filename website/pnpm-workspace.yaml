@@ -10,3 +10,5 @@ overrides:
   undici@>=8.0.0 <8.12.2: ^8.12.2
   vite@>=8.3.0 <=8.3.2: ^8.3.3
   zod@<4.6.6: ^4.6.6
+patchedDependencies:
+  '@astrojs/starlight@0.41.11': patches/@astrojs__starlight@0.41.11.patch
