@@ -54,10 +54,10 @@ Don\*(Aqt check whether a newer trellis release is available
 The check is also skipped in CI, when not attached to a terminal, and when `TRELLIS_NO_UPDATE_CHECK` or `DO_NOT_TRACK` is set.
 .TP
 \fB\-\-resume\fR
-Keep the pending PR\*(Aqs proposed package versions
+Refresh the pending PR from current fragments, keeping explicit targets and candidate mode
 .TP
 \fB\-\-no\-resume\fR
-Disable configured pending\-version resumption
+Disable configured resumption of pending release intent
 .TP
 \fB\-\-auto\-pre\fR
 Continue committed candidate labels when no mode was supplied or resumed
@@ -66,7 +66,7 @@ Continue committed candidate labels when no mode was supplied or resumed
 Disable configured automatic candidate continuation
 .TP
 \fB\-\-skip\-unchanged\fR
-Skip commit and push when release content and proposed versions have not changed
+Skip commit and push when release content, versions, and intent have not changed
 .TP
 \fB\-\-no\-skip\-unchanged\fR
 Disable configured content skipping (automatic mode still guards unchanged candidates)

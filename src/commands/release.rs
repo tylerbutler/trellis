@@ -146,19 +146,19 @@ fn prepare(workspace: &Workspace, options: &PrOptions, base_commit: &str) -> Res
             pending_state = Some(State::from_pr(workspace, base_commit, &pr.head)?);
         }
         if resume {
-            let state = pending_state.as_ref().context(
+            let state = pending_state.as_mut().context(
                 "pending PR has no proposed release versions; use --no-resume with explicit release options to replace it")?;
-            overrides = state.resume(workspace, &options.overrides)?;
+            overrides = state.resume(workspace, base_commit, &options.overrides)?;
         } else if auto_pre && !overrides.has_mode() {
             bail!(
-                "a pending release PR owns preparation; pass --resume to preserve its proposed versions or --pre explicitly"
+                "a pending release PR owns preparation; pass --resume to refresh it or --pre explicitly"
             );
         }
     }
     let (overrides, automatic) = release_state::resolve_auto_pre(workspace, &overrides, auto_pre)?;
     let plan = version::compute_plan(workspace, &overrides)?;
     if let Some(pr) = &pending {
-        State::validate_pending_series(workspace, &pr.head, &plan)?;
+        State::validate_pending_series(workspace, &pr.head, &plan, resume.then_some(&overrides))?;
     }
     if plan.is_empty() {
         if let Some(state) = &pending_state
@@ -199,7 +199,9 @@ fn prepare(workspace: &Workspace, options: &PrOptions, base_commit: &str) -> Res
     let guard = (skip || automatic) && !options.continuation.force && !overrides.promoting();
     let unchanged = guard
         && if let Some(previous) = &pending_state {
-            previous.inputs == inputs && previous.matches_plan(&plan)
+            previous.inputs == inputs
+                && previous.matches_plan(&plan)
+                && previous.matches_intent(&plan, &overrides)
         } else if pending.is_none() && plan.iter().any(|p| !p.current.pre.is_empty()) {
             !retargeted && !release_state::candidate_changed(workspace, base_commit, &plan)?
         } else {
@@ -313,7 +315,8 @@ fn build_release_commit_and_pr(
         .unwrap_or("release: {summary}")
         .replace("{summary}", &summary);
 
-    git_with_identity(root, &["commit", "-m", &title])?;
+    let intent = release_state::intent_footer(plan, overrides)?;
+    git_with_identity(root, &["commit", "-m", &title, "-m", &intent])?;
 
     // Prepare on detached HEAD so failures never move an existing local
     // release branch; only the remote branch is replaced after the commit is
