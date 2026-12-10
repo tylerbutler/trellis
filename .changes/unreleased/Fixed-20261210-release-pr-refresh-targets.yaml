@@ -1,5 +1,0 @@
-component: release
-kind: Fixed
-body: |-
-  **`trellis release pr --resume` recalculates automatic version targets.** Adding a minor-classified fragment can turn a pending patch release into a minor release on the same PR. Removing or reclassifying fragments can lower an automatic target. Explicit `--set` and `--bump` targets and candidate series already on the base branch stay fixed.
-time: 2026-12-10T12:25:43-08:00

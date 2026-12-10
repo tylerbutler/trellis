@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v1.8.2 - 2026-12-10
+
+
+### version
+
+#### Fixed
+
+- **`version apply` no longer changes Hex or git entries in manifest.toml that share a member's name.** A member that uses another member from Hex, such as an example app that uses the published package, locks that release with its checksum. `version apply` changed its locked version to the new unpublished one and left the old checksum, so the lockfile was wrong. Now only entries with `source = "local"` get the new version.
+
+### release
+
+#### Fixed
+
+- **`trellis release pr --resume` recalculates automatic version targets.** Adding a minor-classified fragment can turn a pending patch release into a minor release on the same PR. Removing or reclassifying fragments can lower an automatic target. Explicit `--set` and `--bump` targets and candidate series already on the base branch stay fixed.
+
+### tag
+
+#### Fixed
+
+- **`tag plan`, `tag create`, and `release bootstrap` refuse a version that HEAD does not commit.** New tags point at HEAD, but trellis took each version from the working tree. So an uncommitted version bump put a tag such as `lat_core-v1.3.0` on a commit whose manifest still said 1.2.0, and exact tags are never rewritten. Now these commands stop and name the package, its working-tree version, and its version at HEAD. Commit the bump, then tag.
+
+- **Tagging works in a workspace below the repository root.** Trellis read committed manifests and changelogs at paths relative to the repository root, not the workspace root. In such a workspace, `tag create` moved every package series tag on every run, failed when a repository series was configured, and gave GitHub Releases no changelog notes. `tag create --github-release --package` also failed.
+
+- **`tag create --github-release --package` checks the tag on origin and finalizes from a clone that lacks it.** Trellis read the `git ls-remote` output with the wrong key, so it never saw the tag on origin. It did not stop when origin's tag pointed at another commit or at a different tag object. Where it should have fetched origin's tag, it created its own and failed on push, so a `--finalize` in a fresh CI checkout failed after a `--draft` in another job. Trellis also sent GitHub the release commit with a trailing newline. Drafts staged by earlier versions still finalize.
+
+- **`tag create --push` no longer moves the series tags of packages that did not release when the checkout has no tags.** Trellis decided whether a package series tag was current from local tags only. In a checkout without tags, such as `actions/checkout` without `fetch-depth: 0`, it re-tagged every package's series tags at HEAD and force-pushed them. Now a push reads origin's series tags and moves only the ones whose package released.
+
+### doctor
+
+#### Fixed
+
+- **`doctor` no longer reports a Hex or git manifest.toml entry that shares a member's name as a stale lock.** It reported an error such as "locks `core` at 1.0.0 but its gleam.toml says 1.1.0" for a member that uses the published release of another member, and `doctor --fix` wrote the wrong version into that entry. Now the check and the fix apply only to entries with `source = "local"`.
+
 ## v1.8.1 - 2026-12-05
 
 
