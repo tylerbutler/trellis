@@ -1,4 +1,4 @@
-use super::version::PlanEntry;
+use super::version::{self, PlanEntry};
 use super::version_override::{Overrides, ReleaseModeRequired};
 use crate::git::{git_output, git_stdout, slash_path};
 use crate::workspace::Workspace;
@@ -10,6 +10,54 @@ use std::path::Path;
 pub(super) struct State {
     pub packages: BTreeMap<String, semver::Version>,
     pub inputs: BTreeMap<String, String>,
+    source_commit: String,
+    pinned: Option<BTreeSet<String>>,
+}
+
+const INTENT_FOOTER: &str = "trellis_release_intent:";
+
+fn pinned_packages(plan: &[PlanEntry], overrides: &Overrides) -> BTreeSet<String> {
+    plan.iter()
+        .filter(|entry| overrides.fixes_version(&entry.name, &entry.current))
+        .map(|entry| entry.name.clone())
+        .collect()
+}
+
+pub(super) fn intent_footer(plan: &[PlanEntry], overrides: &Overrides) -> Result<String> {
+    let pinned = serde_json::to_string(&pinned_packages(plan, overrides))?;
+    Ok(format!("{INTENT_FOOTER} 1 {pinned}"))
+}
+
+fn read_pins(
+    root: &Path,
+    head: &str,
+    packages: &BTreeMap<String, semver::Version>,
+) -> Result<Option<BTreeSet<String>>> {
+    let body = git_stdout(root, &["show", "-s", "--format=%b", head])?;
+    let mut footers = body
+        .lines()
+        .filter_map(|line| line.strip_prefix(INTENT_FOOTER));
+    let Some(footer) = footers.next() else {
+        return Ok(None);
+    };
+    ensure!(footers.next().is_none(), "duplicate pending release intent");
+    let payload = footer.trim().strip_prefix("1 ").context(
+        "unsupported pending release intent; use --no-resume --no-skip-unchanged to replace it",
+    )?;
+    let names: Vec<String> =
+        serde_json::from_str(payload).context("invalid pending release intent")?;
+    let mut pinned = BTreeSet::new();
+    for name in names {
+        ensure!(
+            packages.contains_key(&name),
+            "pending release intent names unplanned package `{name}`"
+        );
+        ensure!(
+            pinned.insert(name),
+            "pending release intent repeats a package"
+        );
+    }
+    Ok(Some(pinned))
 }
 
 fn path(workspace: &Workspace) -> String {
@@ -148,9 +196,12 @@ impl State {
             !packages.is_empty(),
             "pending PR has no proposed release versions"
         );
+        let pinned = read_pins(&workspace.root, head, &packages)?;
         Ok(Self {
             packages,
             inputs: inputs(&source, source_commit)?,
+            source_commit: source_commit.to_string(),
+            pinned,
         })
     }
 
@@ -158,6 +209,7 @@ impl State {
         workspace: &Workspace,
         head: &str,
         plan: &[PlanEntry],
+        resumed: Option<&Overrides>,
     ) -> Result<()> {
         for entry in plan {
             let path = workspace.members[entry.member].rel_file(workspace.manifest_rel());
@@ -168,12 +220,37 @@ impl State {
                 manifest_version(workspace, &text).context("invalid pending package manifest")?;
             let version =
                 semver::Version::parse(&version).context("invalid pending package version")?;
+            // Only automatic targets that have not reached the selected base can move.
+            if entry.current.pre.is_empty()
+                && resumed.is_some_and(|overrides| {
+                    !overrides.fixes_version(&entry.name, &entry.current)
+                        && version
+                            .pre
+                            .as_str()
+                            .rsplit_once('.')
+                            .is_some_and(|(label, _)| {
+                                entry
+                                    .next
+                                    .pre
+                                    .as_str()
+                                    .rsplit_once('.')
+                                    .is_some_and(|(next, _)| next == label)
+                            })
+                })
+            {
+                continue;
+            }
             super::version_override::validate_series(&entry.name, &version, &entry.next)?;
         }
         Ok(())
     }
 
-    pub fn resume(&self, workspace: &Workspace, explicit: &Overrides) -> Result<Overrides> {
+    pub fn resume(
+        &mut self,
+        workspace: &Workspace,
+        base_commit: &str,
+        explicit: &Overrides,
+    ) -> Result<Overrides> {
         let candidates: Vec<&str> = workspace
             .members
             .iter()
@@ -208,10 +285,58 @@ impl State {
                 .any(|name| candidates.contains(&name.as_str()))
                 .then_some("none")
         });
+        if self.pinned.is_none() {
+            let proposed = Overrides::parse(&[], &[], pre)?;
+            let replay = with_workspace_at(
+                &workspace.root,
+                &self.source_commit,
+                base_commit,
+                |source| Ok(version::compute_plan(&source, &proposed)),
+            )?;
+            let automatic = match replay {
+                Ok(plan) => self.matches_plan(&plan),
+                Err(error) => {
+                    crate::status!(
+                        "could not replay legacy pending release; keeping its targets: {error:#}"
+                    );
+                    false
+                }
+            };
+            self.pinned = Some(if automatic {
+                BTreeSet::new()
+            } else {
+                self.packages.keys().cloned().collect()
+            });
+        }
+        let changes_mode = explicit.mode().is_some_and(|mode| Some(mode) != pre);
+        let pinned = self.pinned.get_or_insert_default();
+        // Relabel within the pending series without turning a derived target into a pin.
+        let relabelled = if changes_mode && !explicit.promoting() {
+            self.packages
+                .keys()
+                .filter(|name| !pinned.contains(*name))
+                .cloned()
+                .collect()
+        } else {
+            BTreeSet::new()
+        };
+        let targets = self
+            .packages
+            .iter()
+            .filter(|(name, _)| changes_mode || pinned.contains(*name))
+            .map(|(name, version)| (name.clone(), version.clone()))
+            .collect();
         Ok(
-            Overrides::from_proposed(self.packages.clone(), pre, &candidates)?
+            Overrides::from_proposed(targets, pre, &candidates, relabelled)?
                 .merged(explicit, &candidates),
         )
+    }
+
+    pub fn matches_intent(&self, plan: &[PlanEntry], overrides: &Overrides) -> bool {
+        let pinned = pinned_packages(plan, overrides);
+        self.pinned
+            .as_ref()
+            .map_or_else(|| pinned.is_empty(), |previous| *previous == pinned)
     }
 
     pub fn matches_plan(&self, plan: &[PlanEntry]) -> bool {

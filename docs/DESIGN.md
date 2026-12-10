@@ -721,14 +721,23 @@ application. Each candidate is regenerated from its selected base. Source
 fragments move into immutable candidate archives; promotion rolls up the
 archives for the current stable target and any new unreleased fragments.
 
-Release preparation can opt into pending-version resumption, committed
+Release preparation can opt into pending-request resumption, committed
 candidate-mode continuation, and unchanged-content skipping. Successful
 preparations remove obsolete `<changelog.dir>/release.toml` metadata.
-The pending PR's manifests supply fixed package targets, not the original bump
-rules. Explicit package overrides replace matching targets; a workspace-wide
-bump recalculates them all. Promotion retains targets for stable joining
-packages. Candidate targets cannot change version series, whether pending
-or committed; same-series continuation and promotion remain supported.
+The pending PR's manifests supply the candidate mode and proposed versions.
+The release commit records which targets are fixed, not their version numbers
+or original bump rules. Automatic targets and dependency bumps are recalculated
+from the full current fragment set on the selected base. For older heads without
+this record, an exact replay from the common ancestor identifies automatic
+plans; a mismatch keeps the old targets. An old explicit override that matches
+the replay cannot be distinguished from a derived target.
+
+Explicit package overrides replace matching targets; a new workspace-wide bump
+recalculates them all. Resuming a workspace-wide bump keeps its proposed targets
+but does not apply the old rule to new packages. Promotion retains targets for
+stable joining packages. An automatic candidate can change its stable target
+under the same label before it merges. Committed candidate series and explicit
+retargeting remain subject to the existing series guards.
 Only same-repository open PRs can supply pending versions.
 The selected immutable head, its common ancestor with the base, and source
 versions are validated before replacement. Release-input identities are
@@ -741,6 +750,8 @@ so archive consumption and generated versions are not new release input.
 Relevant fragments, source/runtime files, and release configuration count;
 bundle ownership is resolved on both baseline and current trees. Missing
 history or inconsistent versions is an error, not an inferred mode or no-op.
+An explicit pin changes the pending request even if its version matches the
+automatic plan, so the unchanged check includes target provenance.
 
 `release pr --json` and `--github-output` report `prepared`, `unchanged`, or
 `no_changes`, with the package plan and available PR identity. They do not

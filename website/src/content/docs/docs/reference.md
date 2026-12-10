@@ -349,11 +349,11 @@ Create or update the release PR: version apply on a branch, push, open or refres
 * `--branch <BRANCH>` — Branch the release commit is force-pushed to
 
   Default value: `release/pending`
-* `--resume` — Keep the pending PR's proposed package versions
-* `--no-resume` — Disable configured pending-version resumption
+* `--resume` — Refresh the pending PR from current fragments, keeping explicit targets and candidate mode
+* `--no-resume` — Disable configured resumption of pending release intent
 * `--auto-pre` — Continue committed candidate labels when no mode was supplied or resumed
 * `--no-auto-pre` — Disable configured automatic candidate continuation
-* `--skip-unchanged` — Skip commit and push when release content and proposed versions have not changed
+* `--skip-unchanged` — Skip commit and push when release content, versions, and intent have not changed
 * `--no-skip-unchanged` — Disable configured content skipping (automatic mode still guards unchanged candidates)
 * `--force` — Prepare even when content is unchanged; does not bypass validation
 * `--prepare-command <COMMAND>` — Run a shell command at the workspace root before committing; also validates unchanged releases

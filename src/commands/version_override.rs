@@ -16,7 +16,7 @@
 use crate::changelog;
 use crate::config::Bump;
 use anyhow::{Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The prerelease policy for a release plan or changelog preview.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +52,7 @@ pub struct Overrides {
     /// `--set <pkg>=<version>`.
     pinned: BTreeMap<String, semver::Version>,
     proposed: BTreeMap<String, semver::Version>,
+    relabelled: BTreeSet<String>,
     pre: Option<PreChoice>,
     preview: bool,
 }
@@ -61,6 +62,7 @@ impl Overrides {
         proposed: BTreeMap<String, semver::Version>,
         pre: Option<&str>,
         candidate_packages: &[&str],
+        relabelled: BTreeSet<String>,
     ) -> Result<Self> {
         let set = proposed
             .iter()
@@ -71,11 +73,20 @@ impl Overrides {
             .collect::<Vec<_>>();
         let mut overrides = Self::parse(&[], &set, pre)?;
         overrides.proposed = proposed;
+        overrides.relabelled = relabelled;
         Ok(overrides)
     }
 
     pub fn has_mode(&self) -> bool {
         self.pre.is_some()
+    }
+
+    pub(super) fn mode(&self) -> Option<&str> {
+        match &self.pre {
+            Some(PreChoice::Label(label)) => Some(label),
+            Some(PreChoice::Promote) => Some(PROMOTE),
+            None => None,
+        }
     }
 
     pub fn merged(&self, explicit: &Self, candidate_packages: &[&str]) -> Self {
@@ -97,15 +108,18 @@ impl Overrides {
             merged.global_bump = explicit.global_bump;
             merged.proposed.clear();
             merged.pinned.clear();
+            merged.relabelled.clear();
         }
         for (package, bump) in &explicit.per_package_bump {
             merged.proposed.remove(package);
             merged.pinned.remove(package);
+            merged.relabelled.remove(package);
             merged.per_package_bump.insert(package.clone(), *bump);
         }
         for (package, version) in &explicit.pinned {
             merged.proposed.remove(package);
             merged.per_package_bump.remove(package);
+            merged.relabelled.remove(package);
             merged.pinned.insert(package.clone(), version.clone());
         }
         merged
@@ -277,6 +291,13 @@ impl Overrides {
     /// Whether `--bump pkg=` or `--set pkg=` named this package.
     fn names(&self, package: &str) -> bool {
         self.pinned.contains_key(package) || self.per_package_bump.contains_key(package)
+    }
+
+    pub(super) fn fixes_version(&self, package: &str, current: &semver::Version) -> bool {
+        !self.relabelled.contains(package)
+            && (self.proposed.contains_key(package)
+                || self.names(package)
+                || (current.pre.is_empty() && self.global_bump.is_some()))
     }
 
     /// `--pre none`: a package already in a cycle drops its label and releases;

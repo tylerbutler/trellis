@@ -183,6 +183,29 @@ impl ReleaseFixture {
         }]).to_string());
     }
 
+    fn legacy_pending(&self) {
+        git(
+            self.path(),
+            &["checkout", "--detach", "origin/release/pending^"],
+        );
+        git(
+            self.path(),
+            &["read-tree", "--reset", "-u", "origin/release/pending"],
+        );
+        git(self.path(), &["commit", "-qm", "legacy release"]);
+        git(
+            self.path(),
+            &[
+                "push",
+                "--force",
+                "origin",
+                "HEAD:refs/heads/release/pending",
+            ],
+        );
+        git(self.path(), &["checkout", "main"]);
+        self.pending();
+    }
+
     fn merge(&self) {
         git(
             self.path(),
@@ -554,25 +577,120 @@ fn pending_proposed_targets_survive_updates_and_field_overrides() {
 }
 
 #[test]
-fn derived_pending_versions_become_fixed_targets_without_a_state_file() {
+fn automatic_pending_release_recalculates_target_and_ripples_in_the_same_pr() {
+    let f = ReleaseFixture::new();
+    let manifest = f.path().join("gleam.toml");
+    let config = fs::read_to_string(&manifest).unwrap();
+    write(
+        &manifest,
+        &format!(
+            "{config}path_dep_requirement = \"patch\"\n\n[tools.trellis.release]\nresume = true\nskip_unchanged = true\n"
+        ),
+    );
+    write(
+        &f.path().join(".changes/unreleased/lat_core-1.toml"),
+        "package = \"lat_core\"\nkind = \"Fixed\"\nbody = \"first fix\"\n",
+    );
+    f.commit();
+    let first = f.prepare(&[]);
+    assert_eq!(first["bumped"][0]["next"], "1.2.1");
+    assert!(first["bumped"].as_array().unwrap().len() > 1);
+    f.legacy_pending();
+    add_fragment(f.path(), "lat_core", "Added", "new feature");
+    f.commit();
+
+    let refreshed = f.prepare(&[]);
+    assert_eq!(refreshed["pr_action"], "updated");
+    assert_eq!(refreshed["pr_number"], first["pr_number"]);
+    assert_eq!(refreshed["bumped"][0]["next"], "1.3.0");
+    assert_eq!(refreshed["bumped"].as_array().unwrap().len(), 1);
+    let version = git_stdout(
+        f.path(),
+        &[
+            "show",
+            "origin/release/pending:packages/lat_core/gleam.toml",
+        ],
+    );
+    assert!(version.contains("version = \"1.3.0\""), "{version}");
+    let changelog = git_stdout(
+        f.path(),
+        &[
+            "show",
+            "origin/release/pending:packages/lat_core/CHANGELOG.md",
+        ],
+    );
+    assert!(changelog.contains("## v1.3.0"));
+    assert!(changelog.contains("- new feature"));
+    let log = fs::read_to_string(f.path().join(".fake/github-log")).unwrap();
+    assert_eq!(log.matches("POST /repos/example/repo/pulls\n").count(), 1);
+    let (_, patch) = log
+        .rsplit_once("PATCH /repos/example/repo/pulls/7\n")
+        .unwrap();
+    let patch: Value = serde_json::from_str(patch.split_once("\n---").unwrap().0).unwrap();
+    assert_eq!(patch["title"], "release: lat_core v1.3.0");
+    assert!(patch["body"].as_str().unwrap().contains("- new feature"));
+
+    f.pending();
+    fs::remove_file(f.path().join(".changes/unreleased/lat_core-2.toml")).unwrap();
+    f.commit();
+    let lowered = f.prepare(&[]);
+    assert_eq!(lowered["pr_number"], first["pr_number"]);
+    assert_eq!(lowered["pr_action"], "updated");
+    assert_eq!(lowered["bumped"], first["bumped"]);
+    f.pending();
+    let before = commit_of(f.path(), "origin/release/pending");
+    assert_eq!(f.prepare(&[])["outcome"], "unchanged");
+    assert_eq!(commit_of(f.path(), "origin/release/pending"), before);
+}
+
+#[test]
+fn automatic_pending_candidate_recalculates_until_it_merges() {
     let f = ReleaseFixture::new();
     f.prepare(&["--pre", "rc"]);
-    assert!(
-        git_stdout(
-            f.path(),
-            &[
-                "ls-tree",
-                "origin/release/pending",
-                "--",
-                ".changes/release.toml"
-            ]
-        )
-        .is_empty()
-    );
     f.pending();
     add_fragment(f.path(), "lat_core", "Breaking", "breaking change");
     f.commit();
-    assert_eq!(f.prepare(&["--resume"])["bumped"][0]["next"], "1.3.0-rc.0");
+    let updated = f.prepare(&["--resume"]);
+    assert_eq!(updated["bumped"][0]["next"], "2.0.0-rc.0");
+    assert_eq!(updated["pr_number"], 7);
+    f.merge();
+    add_fragment(f.path(), "lat_core", "Breaking", "another breaking change");
+    f.commit();
+    assert_eq!(
+        f.prepare(&["--auto-pre"])["bumped"][0]["next"],
+        "2.0.0-rc.1"
+    );
+}
+
+#[test]
+fn changing_the_candidate_label_does_not_pin_automatic_targets() {
+    let f = ReleaseFixture::new();
+    f.prepare(&["--pre", "rc"]);
+    f.pending();
+    add_fragment(f.path(), "lat_core", "Breaking", "breaking change");
+    f.commit();
+    assert_eq!(
+        f.prepare(&["--resume", "--pre", "beta"])["bumped"][0]["next"],
+        "1.3.0-beta.0"
+    );
+    f.pending();
+    assert_eq!(
+        f.prepare(&["--resume"])["bumped"][0]["next"],
+        "2.0.0-beta.0"
+    );
+}
+
+#[test]
+fn an_explicit_target_equal_to_the_derived_version_stays_fixed() {
+    let f = ReleaseFixture::new();
+    f.prepare(&[]);
+    f.pending();
+    let pinned = f.prepare(&["--resume", "--skip-unchanged", "--set", "lat_core=1.3.0"]);
+    assert_eq!(pinned["pr_action"], "updated");
+    f.pending();
+    add_fragment(f.path(), "lat_core", "Breaking", "breaking change");
+    f.commit();
+    assert_eq!(f.prepare(&["--resume"])["bumped"][0]["next"], "1.3.0");
 }
 
 #[test]
@@ -823,12 +941,52 @@ fn explicit_promotion_clears_inherited_candidate_pins_but_keeps_joining_targets(
 
 #[test]
 fn pending_stable_targets_do_not_revert_to_fragment_bumps() {
+    for legacy in [false, true] {
+        let f = ReleaseFixture::new();
+        f.prepare(&["--set", "lat_core=2.0.0"]);
+        if legacy {
+            f.legacy_pending();
+        } else {
+            f.pending();
+        }
+        add_fragment(f.path(), "lat_core", "Fixed", "another fix");
+        f.commit();
+        assert_eq!(f.prepare(&["--resume"])["bumped"][0]["next"], "2.0.0");
+    }
+}
+
+#[test]
+fn a_resumed_workspace_bump_does_not_override_late_joiners() {
     let f = ReleaseFixture::new();
-    f.prepare(&["--set", "lat_core=2.0.0"]);
+    f.prepare(&["--bump", "patch"]);
     f.pending();
-    add_fragment(f.path(), "lat_core", "Fixed", "another fix");
+    let repaired = f.prepare(&[
+        "--resume",
+        "--skip-unchanged",
+        "--prepare-command",
+        "echo 'repaired' > generated.md",
+    ]);
+    assert_eq!(repaired["pr_action"], "updated");
+    f.pending();
+    add_fragment(f.path(), "lat_core", "Breaking", "breaking change");
+    write(
+        &f.path().join("packages/joiner/gleam.toml"),
+        "name = \"joiner\"\nversion = \"0.1.0\"\n",
+    );
+    add_fragment(f.path(), "joiner", "Added", "joining release");
     f.commit();
-    assert_eq!(f.prepare(&["--resume"])["bumped"][0]["next"], "2.0.0");
+    let result = f.prepare(&["--resume"]);
+    let bumps = result["bumped"].as_array().unwrap();
+    assert!(
+        bumps
+            .iter()
+            .any(|p| p["name"] == "lat_core" && p["next"] == "1.2.1")
+    );
+    assert!(
+        bumps
+            .iter()
+            .any(|p| p["name"] == "joiner" && p["next"] == "0.2.0")
+    );
 }
 
 #[test]
