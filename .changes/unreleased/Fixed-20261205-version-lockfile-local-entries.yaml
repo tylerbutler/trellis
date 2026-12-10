@@ -1,5 +1,0 @@
-component: version
-kind: Fixed
-body: |-
-  **`version apply` no longer changes Hex or git entries in manifest.toml that share a member's name.** A member that uses another member from Hex, such as an example app that uses the published package, locks that release with its checksum. `version apply` changed its locked version to the new unpublished one and left the old checksum, so the lockfile was wrong. Now only entries with `source = "local"` get the new version.
-time: 2026-12-05T10:42:18.000000000-08:00
