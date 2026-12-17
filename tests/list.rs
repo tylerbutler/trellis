@@ -77,6 +77,8 @@ fn since_finds_non_ascii_paths_in_a_nested_workspace() {
     let repo = tmp.path();
     let root = repo.join("workspace");
     copy_fixture_to(&root);
+    // Git must treat HEAD as a revision even with a file of the same name.
+    write(&repo.join("HEAD"), "outside the workspace\n");
     // The same path at the repository root must not hide the untracked file.
     let untracked = "packages/lat_core/src/naïve.gleam";
     write(&repo.join(untracked), "// outside\n");
@@ -99,6 +101,21 @@ fn since_finds_non_ascii_paths_in_a_nested_workspace() {
         .assert()
         .success()
         .stdout("lat_core  hex\nlat_mid   hex\nlat_cli   hex\n");
+}
+
+#[test]
+fn since_preserves_a_trailing_space_in_the_repository_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project ");
+    copy_fixture_to(&root);
+    init_repo(&root);
+    write(&root.join("packages/lat_core/src/new.gleam"), "// change\n");
+
+    trellis(&root)
+        .args(["list", "--since", "HEAD"])
+        .assert()
+        .success()
+        .stdout("lat_core  hex\n");
 }
 
 #[test]

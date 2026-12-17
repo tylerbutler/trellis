@@ -49,7 +49,7 @@ pub fn changed_members_between(
 
 fn diff_names(repo_root: &Path, revision: &str) -> Result<String> {
     // Run at the repository root so `diff.relative` cannot change the prefix.
-    git_stdout(repo_root, &["diff", "--name-only", "-z", revision])
+    git_stdout(repo_root, &["diff", "--name-only", "-z", revision, "--"])
 }
 
 /// Which of `candidates` (absolute paths under `dir`) the branch left exactly
@@ -164,7 +164,7 @@ fn owning_member(workspace: &Workspace, file: &Path) -> Option<usize> {
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     git_stdout(dir, &["rev-parse", "--show-toplevel"])
         .ok()
-        .map(|out| PathBuf::from(out.trim()))
+        .map(|out| PathBuf::from(out.strip_suffix('\n').unwrap_or(&out)))
 }
 
 /// `path`'s components joined by `/` regardless of platform — the form git
