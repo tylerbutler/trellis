@@ -452,6 +452,29 @@ fn version_apply_groups_a_section_by_category_then_kind() {
 // ---- changelog check ---------------------------------------------------------
 
 #[test]
+fn changelog_check_hashes_more_fragments_than_fit_in_a_pipe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    let dir = root.join(".changes/unreleased");
+    for n in 0..4096 {
+        write(
+            &dir.join(format!("base-{n}.toml")),
+            "package = \"lat_core\"\nkind = \"Fixed\"\nbody = \"base fix\"\n",
+        );
+    }
+    common::init_repo(root);
+    add_fragment(root, "lat_core", "Fixed", "new fix");
+
+    trellis(root)
+        .args(["changelog", "check", "--base", "main"])
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("lat_core: 1 fragment(s)"));
+}
+
+#[test]
 fn changelog_check_maps_diff_to_missing_fragments() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
