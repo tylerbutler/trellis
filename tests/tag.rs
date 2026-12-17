@@ -1432,6 +1432,7 @@ fn github_release_rejects_invalid_github_origin_without_printing_the_url() {
         .assert()
         .failure()
         .stdout(predicate::str::contains("fixture-").not())
+        .stderr(predicate::str::contains("not a GitHub repository"))
         .stderr(predicate::str::contains("TRELLIS_GITHUB_REPO"))
         .stderr(predicate::str::contains("fixture-").not())
         .stderr(predicate::str::contains("example.org").not());
