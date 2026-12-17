@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v1.9.0 - 2026-12-17
+
+
+### publish
+
+#### Added
+
+- **`trellis publish --report <path>` records each package's Hex outcome in a new JSON file.** Set `HEXPM_API_KEY` so trellis can check staged uploads. Independent packages continue while others wait for approval. On exit `1`, approve the uploads on Hex and rerun the same commit with the same key and a new report path. On exit `3`, check the report and Hex before retrying. Only `matched` includes the verified public tarball's SHA-256.
+
 ## v1.8.2 - 2026-12-10
 
 
