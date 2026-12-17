@@ -424,28 +424,43 @@ fn resolve_repo(root: &Path) -> Result<(String, String)> {
             _ => bail!("TRELLIS_GITHUB_REPO must be `owner/repo`, got `{spec}`"),
         };
     }
-    let url = crate::git::git_stdout(root, &["remote", "get-url", "origin"])
-        .context("GitHub operations need an `origin` remote")?;
-    let url = url.trim();
-    parse_remote_url(url).ok_or_else(|| {
-        anyhow!(
-            "origin remote `{url}` is not a GitHub repository (set TRELLIS_GITHUB_REPO to override)"
-        )
-    })
+    // Neither the remote nor Git's diagnostics are safe to print here.
+    let output = crate::git::git_output(root, &["remote", "get-url", "origin"])?;
+    if !output.status.success() {
+        bail!("GitHub operations need an `origin` remote (set TRELLIS_GITHUB_REPO to override)");
+    }
+    parse_remote_url(&String::from_utf8_lossy(&output.stdout))
+        .context("origin remote is not a GitHub repository (set TRELLIS_GITHUB_REPO to override)")
 }
 
-/// Parse owner/repo from a git remote URL (HTTPS, scp-like SSH, or ssh://).
+/// Parse owner/repo from a GitHub remote (HTTP(S), scp-like SSH, or ssh://).
 ///
-/// Returns `None` if the URL is not a GitHub URL or cannot be parsed. Vendored
-/// from tylerbutler/repoverlay (src/github.rs), with input trimming and
-/// `ssh://` handling added.
+/// Ignore URL user information and allow a port on `ssh://` remotes.
+/// Adapted from tylerbutler/repoverlay (src/github.rs).
 pub fn parse_remote_url(url: &str) -> Option<(String, String)> {
     let url = url.trim();
-    let path = url
-        .strip_prefix("git@github.com:")
-        .or_else(|| url.strip_prefix("ssh://git@github.com/"))
-        .or_else(|| url.strip_prefix("https://github.com/"))
-        .or_else(|| url.strip_prefix("http://github.com/"))?;
+    let path = if let Some(path) = url.strip_prefix("git@github.com:") {
+        path
+    } else {
+        let (scheme, rest) = url.split_once("://")?;
+        let (authority, path) = rest.split_once('/')?;
+        let authority = authority.parse::<ureq::http::uri::Authority>().ok()?;
+        let authority = authority.as_str();
+        let host_port = authority
+            .split_once('@')
+            .map_or(authority, |(_, host)| host);
+        match (scheme, host_port) {
+            ("http" | "https" | "ssh", "github.com") => {}
+            ("ssh", _) => {
+                let port = host_port.strip_prefix("github.com:")?;
+                if !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().ok()? == 0 {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+        path
+    };
     let mut segments = path.splitn(3, '/');
     let owner = segments.next()?;
     let repo = segments.next()?.trim_end_matches(".git");
@@ -481,6 +496,42 @@ mod tests {
             owner_repo("ssh://git@github.com/owner/repo.git"),
             ("owner".to_string(), "repo".to_string())
         );
+        assert_eq!(
+            owner_repo("ssh://git@github.com:22/owner/repo.git"),
+            ("owner".to_string(), "repo".to_string())
+        );
+    }
+
+    #[test]
+    fn parses_github_origins_with_userinfo() {
+        for url in [
+            "https://x-access-token:fixture@github.com/owner/repo.git",
+            "https://user@github.com/owner/repo",
+            "http://user:fixture@github.com/owner/repo",
+            "ssh://user@github.com:2222/owner/repo",
+        ] {
+            assert_eq!(owner_repo(url), ("owner".to_string(), "repo".to_string()));
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_github_origin_authorities() {
+        for url in [
+            "https://user@github.com.example.org/owner/repo",
+            "https://github.com@example.org/owner/repo",
+            "https://user@example.org@github.com/owner/repo",
+            "https://example.org/path@github.com/owner/repo",
+            "https://example.org?user@github.com/owner/repo",
+            "https://user@github.com:443/owner/repo",
+            "ssh://git@github.com.example.org:22/owner/repo",
+            "ssh://git@github.com:/owner/repo",
+            "ssh://git@github.com:0/owner/repo",
+            "ssh://git@github.com:+22/owner/repo",
+            "ssh://git@github.com:invalid/owner/repo",
+            "ssh://git@github.com:65536/owner/repo",
+        ] {
+            assert_eq!(parse_remote_url(url), None);
+        }
     }
 
     #[test]
