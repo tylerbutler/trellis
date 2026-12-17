@@ -331,9 +331,17 @@ impl GitHubClient {
     }
 
     fn headers<B>(&self, request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+        self.headers_with_accept(request, "application/vnd.github+json")
+    }
+
+    fn headers_with_accept<B>(
+        &self,
+        request: ureq::RequestBuilder<B>,
+        accept: &str,
+    ) -> ureq::RequestBuilder<B> {
         request
             .header("authorization", format!("Bearer {}", self.token))
-            .header("accept", "application/vnd.github+json")
+            .header("accept", accept)
             .header("x-github-api-version", "2022-11-28")
             .header("user-agent", concat!("trellis/", env!("CARGO_PKG_VERSION")))
     }

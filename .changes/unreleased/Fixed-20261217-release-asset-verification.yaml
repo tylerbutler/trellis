@@ -1,0 +1,5 @@
+component: tag
+kind: Fixed
+body: |-
+  **`tag create --github-release` verifies release assets even when GitHub omits the digest.** Trellis could mistake a matching file for a different one if GitHub returned the asset's metadata instead of its contents.
+time: 2026-12-17T13:49:33-08:00
