@@ -461,9 +461,10 @@ fn changelog_check_maps_diff_to_missing_fragments() {
     git(root, &["add", "."]);
     git(root, &["commit", "-q", "-m", "init"]);
     git(root, &["checkout", "-q", "-b", "feature"]);
+    git(root, &["config", "core.quotePath", "true"]);
     // Change two releasable packages and the example package; add a fragment for one.
     write(&root.join("packages/lat_core/src/new.gleam"), "// x\n");
-    write(&root.join("packages/lat_mid/src/new.gleam"), "// x\n");
+    write(&root.join("packages/lat_mid/src/café.gleam"), "// x\n");
     write(&root.join("examples/package-a/src/new.gleam"), "// x\n");
     add_fragment(root, "lat_core", "Added", "something");
     git(root, &["add", "."]);

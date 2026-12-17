@@ -14,22 +14,23 @@ pub fn changed_members(workspace: &Workspace, since: &str) -> Result<HashSet<usi
     let repo_root = repo_root(&workspace.root)
         .context("--since requires the workspace to be inside a git repository")?;
 
-    let mut files: Vec<String> = Vec::new();
-    let range = format!("{since}...HEAD");
-    files.extend(lines(&git_stdout(
+    let committed = diff_names(&repo_root, &format!("{since}...HEAD"))?;
+    let local = diff_names(&repo_root, "HEAD")?;
+    let untracked = git_stdout(
         &workspace.root,
-        &["diff", "--name-only", &range],
-    )?));
-    files.extend(lines(&git_stdout(
-        &workspace.root,
-        &["diff", "--name-only", "HEAD"],
-    )?));
-    files.extend(lines(&git_stdout(
-        &workspace.root,
-        &["ls-files", "--others", "--exclude-standard"],
-    )?));
-
-    Ok(members_owning(workspace, &repo_root, files))
+        &[
+            "ls-files",
+            "-z",
+            "--full-name",
+            "--others",
+            "--exclude-standard",
+        ],
+    )?;
+    Ok(members_owning(
+        workspace,
+        &repo_root,
+        &[committed, local, untracked],
+    ))
 }
 
 /// Indices of members owning any file changed between two committed refs
@@ -42,13 +43,13 @@ pub fn changed_members_between(
 ) -> Result<HashSet<usize>> {
     let repo_root = repo_root(&workspace.root)
         .context("changelog check requires the workspace to be inside a git repository")?;
-    let range = format!("{base}...{head}");
-    let files: Vec<String> = lines(&git_stdout(
-        &workspace.root,
-        &["diff", "--name-only", &range],
-    )?)
-    .collect();
-    Ok(members_owning(workspace, &repo_root, files))
+    let committed = diff_names(&repo_root, &format!("{base}...{head}"))?;
+    Ok(members_owning(workspace, &repo_root, &[committed]))
+}
+
+fn diff_names(repo_root: &Path, revision: &str) -> Result<String> {
+    // Run at the repository root so `diff.relative` cannot change the prefix.
+    git_stdout(repo_root, &["diff", "--name-only", "-z", revision])
 }
 
 /// Which of `candidates` (absolute paths under `dir`) the branch left exactly
@@ -138,28 +139,12 @@ pub fn unchanged_since_merge_base(
         .collect())
 }
 
-fn members_owning(
-    workspace: &Workspace,
-    repo_root: &Path,
-    files: impl IntoIterator<Item = String>,
-) -> HashSet<usize> {
-    let mut changed = HashSet::new();
-    for file in files {
-        // `diff` paths are relative to the repo root; `ls-files` paths are
-        // relative to the working directory we invoked git in (the workspace
-        // root). Absolute paths make both comparable to member paths.
-        let absolute = if Path::new(&file).is_absolute() {
-            PathBuf::from(&file)
-        } else if repo_root.join(&file).exists() || !workspace.root.join(&file).exists() {
-            repo_root.join(&file)
-        } else {
-            workspace.root.join(&file)
-        };
-        if let Some(idx) = owning_member(workspace, &absolute) {
-            changed.insert(idx);
-        }
-    }
-    changed
+fn members_owning(workspace: &Workspace, repo_root: &Path, listings: &[String]) -> HashSet<usize> {
+    listings
+        .iter()
+        .flat_map(|listing| listing.split_terminator('\0'))
+        .filter_map(|file| owning_member(workspace, &repo_root.join(file)))
+        .collect()
 }
 
 /// The member owning a file: the one whose directory is the longest prefix of
@@ -207,6 +192,7 @@ pub fn ls_manifests(cwd: &Path, rel_path: &str) -> Result<Vec<String>> {
         cwd,
         &[
             "ls-files",
+            "-z",
             "--cached",
             "--others",
             "--exclude-standard",
@@ -214,8 +200,10 @@ pub fn ls_manifests(cwd: &Path, rel_path: &str) -> Result<Vec<String>> {
             &format!("*{file_name}"),
         ],
     )?;
-    Ok(lines(&text)
+    Ok(text
+        .split_terminator('\0')
         .filter(|path| manifest_dir(path, rel_path).is_some())
+        .map(str::to_owned)
         .collect())
 }
 

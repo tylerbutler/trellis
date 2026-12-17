@@ -1,0 +1,5 @@
+component: trellis
+kind: Fixed
+body: |-
+  **Trellis discovers packages in directories with non-ASCII names.** `list`, `run`, `exec`, and `ci matrix` also select the package with `--since` when the only change is a file such as `src/café.gleam`. In nested workspaces, an untracked file counts even if the same path exists at the repository root.
+time: 2026-12-17T13:53:35-08:00
