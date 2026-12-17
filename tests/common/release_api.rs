@@ -6,11 +6,25 @@ pub(super) fn route(
     method: &str,
     path: &str,
     target: &str,
+    headers: &str,
     body: &[u8],
     root: &Path,
 ) -> Option<(&'static str, String)> {
     let prefix = "/repos/example/repo/releases";
     let resource = path.strip_prefix(prefix)?;
+    let expected = if method == "GET" && resource.starts_with("/assets/") {
+        "application/octet-stream"
+    } else {
+        "application/vnd.github+json"
+    };
+    let accept = headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("accept"))
+        .map(|(_, value)| value.trim());
+    if !accept.eq([expected]) {
+        return Some(("406 Not Acceptable", "{}".to_string()));
+    }
     let data: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
     let mut releases: Vec<_> = std::fs::read_dir(root.join(".fake"))
         .ok()?

@@ -447,8 +447,7 @@ impl GitHubClient {
         }
         let url = self.url(&format!("/releases/assets/{}", asset.id));
         let mut response = self
-            .headers(self.agent.get(&url))
-            .header("accept", "application/octet-stream")
+            .headers_with_accept(self.agent.get(&url), "application/octet-stream")
             .call()
             .with_context(|| {
                 format!(
