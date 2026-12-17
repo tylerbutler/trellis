@@ -385,25 +385,23 @@ pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// [`git_stdout`] with `stdin` piped in, for the plumbing that reads its input
-/// that way rather than from argv.
-fn git_stdout_with_stdin(cwd: &Path, args: &[&str], stdin: &str) -> Result<String> {
-    use std::io::Write;
-    use std::process::Stdio;
+fn git_batch_input(input: &str) -> Result<std::fs::File> {
+    use std::io::{Seek, Write};
+    // A file avoids pipe deadlocks when both the batch input and output are large.
+    let mut stdin = tempfile::tempfile().context("cannot create Git batch input")?;
+    stdin
+        .write_all(input.as_bytes())
+        .context("cannot write Git batch input")?;
+    stdin.rewind().context("cannot rewind Git batch input")?;
+    Ok(stdin)
+}
 
-    let mut child = git_command(cwd, args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+/// [`git_stdout`] for Git commands that read a batch from stdin.
+fn git_stdout_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String> {
+    let output = git_command(cwd, args)
+        .stdin(git_batch_input(input)?)
+        .output()
         .context("failed to run git")?;
-    child
-        .stdin
-        .take()
-        .context("git stdin was not piped")?
-        .write_all(stdin.as_bytes())
-        .context("failed to write to git")?;
-    let output = child.wait_with_output().context("failed to run git")?;
     if !output.status.success() {
         bail!(
             "git {} failed: {}",
@@ -679,15 +677,8 @@ fn local_git_stdout(cwd: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn local_git_stdout_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String> {
-    use std::io::{Seek, Write};
-    // A file avoids pipe deadlocks when both the batch input and output are large.
-    let mut stdin = tempfile::tempfile().context("cannot create Git batch input")?;
-    stdin
-        .write_all(input.as_bytes())
-        .context("cannot write Git batch input")?;
-    stdin.rewind().context("cannot rewind Git batch input")?;
     let output = local_git_command(cwd, args)
-        .stdin(stdin)
+        .stdin(git_batch_input(input)?)
         .output()
         .context("failed to run local git batch")?;
     local_git_text(output, args)
@@ -733,6 +724,20 @@ mod source_tests {
             .unwrap()
             .source(&root.join(path))
             .unwrap()
+    }
+
+    #[test]
+    fn hash_object_reports_git_errors_even_when_it_stops_reading_early() {
+        let dir = repository();
+        let input = "missing-fragment.toml\n".repeat(8192);
+        let error = git_stdout_with_stdin(dir.path(), &["hash-object", "--stdin-paths"], &input)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("git hash-object --stdin-paths failed:"),
+            "{error}"
+        );
+        assert!(error.contains("missing-fragment.toml"), "{error}");
     }
 
     #[test]
