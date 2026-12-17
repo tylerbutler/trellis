@@ -57,8 +57,9 @@ Any built-in or custom task can omit packages through a same-named key under
 
 Scheduling is **graph-parallel by default**: a package runs as soon as its
 workspace dependencies have finished, up to `--jobs N` at once (default: CPU
-count). Output is streamed live with a package prefix, and a summary table
-names any failures:
+count). Trellis prefixes each line of stdout and stderr with the package name.
+If a command writes invalid UTF-8, trellis displays `�` for each invalid
+sequence and continues streaming. The summary table lists any failures:
 
 ```console
 $ trellis run test

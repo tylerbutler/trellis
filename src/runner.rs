@@ -477,8 +477,28 @@ fn run_streaming(
         ] {
             let output = output.clone();
             scope.spawn(move || {
-                for line in BufReader::new(pipe).lines().map_while(Result::ok) {
-                    output.emit(name, width, &line);
+                let mut reader = BufReader::new(pipe);
+                let mut buf = Vec::new();
+                loop {
+                    buf.clear();
+                    match reader.read_until(b'\n', &mut buf) {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(err) => {
+                            output.emit(
+                                name,
+                                width,
+                                &format!("error reading command output: {err}"),
+                            );
+                            break;
+                        }
+                    }
+                    // Match BufRead::lines without letting invalid UTF-8 close the pipe.
+                    let line = buf
+                        .strip_suffix(b"\r\n")
+                        .or_else(|| buf.strip_suffix(b"\n"))
+                        .unwrap_or(&buf);
+                    output.emit(name, width, &String::from_utf8_lossy(line));
                 }
             });
         }
