@@ -506,15 +506,16 @@ trellis lockfile refresh [--package <pkg>]
   1. **Idempotency check** — skip the exact version if it is public. Report mode
      also checks staged uploads and public docs. Absence from the public index
      does not rule out a staged release.
-  2. **Validate** — `gleam format --check`, `gleam build --warnings-as-errors`,
-     `gleam test` per configured target; each Hex-touching step wrapped in the
-     configured retry/backoff policy (publish.yml's inline `retry()` becomes a
-     library function).
+  2. **Validate** — `gleam format --check`, `gleam deps download`,
+     `gleam build --warnings-as-errors`, `gleam test`. Only the download
+     can retry, so a flaky test cannot pass on a second attempt.
   3. **Rewrite path deps** — for each workspace-internal path dep, substitute the
      Hex requirement derived from that dep's *current* `gleam.toml` version per
      `path_dep_requirement`. The rewrite map is computed from the graph — the
      hand-maintained `replace-path-deps` list in publish.yml disappears.
-  4. **Publish** — `gleam publish --yes`, with retry/backoff.
+  4. **Publish** — download dependencies again if the rewrite changed them,
+     then run `gleam publish --yes` once. Only `--report` can retry an
+     upload, and only after confirming it did not take effect.
   5. **Restore** — put the original `gleam.toml` back (rewrite happens in a temp
      copy or is reverted; the repo never shows rewritten files).
 - `--report <path>` records a content match, not authorship. Gleam can exit
@@ -945,7 +946,7 @@ toposort + cycle detection), `globset`, `serde_json` (CI output), `ureq` or
 **Hex interaction budget** is a first-class design constraint (three workflow
 comment blocks in this repo exist because of it): trellis never runs a
 Hex-resolving gleam command when it can edit a TOML file locally, batches what it
-must, and applies the configured retry policy to everything else.
+must, and backs off on transient dependency download failures.
 
 **Exit codes / output contract:** human-readable to TTY, `--json` everywhere for
 scripting; non-zero exit on any package failure with a final summary table naming
@@ -998,8 +999,8 @@ end-to-end suite runs against a fixture workspace with a mocked Hex API.
    release body extracted from the member's CHANGELOG section for that
    version. `ci tag-package`
    (used in §6's publish workflow sketch) resolves `$GITHUB_REF_NAME` to a
-   package name. The retry policy from `[publish] retry` wraps every
-   Hex-touching step (`with_retry`, exponential backoff). The gleam binary is
+   package name. `publish.retry` sets the backoff for Hex checks, transient
+   dependency download errors and safe `--report` retries. The gleam binary is
    `TRELLIS_GLEAM_BIN`-overridable, which the e2e suite uses to drive publish
    end-to-end with a fake gleam.
 4. **Extract.** Once stable in lattice, move to its own repo and publish binaries;

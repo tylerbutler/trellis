@@ -569,12 +569,14 @@ the three repository tag keys above.
 
 `publish` runs, per package and in dependency order: an idempotency check
 against the Hex API (already-published versions are skipped), validation (`gleam format --check`,
-`build --warnings-as-errors`, `test`), then a path-dep rewrite computed from
+`deps download`, `build --warnings-as-errors`, `test`), then a path-dep rewrite computed from
 the graph — each workspace path dep becomes the Hex requirement derived from
 that dep's current version (`minor`, `patch`, or `exact`, per `path_dep_requirement`) —
 followed by `gleam publish --yes`, and finally restoration of the original
-`gleam.toml` (the repo never shows rewritten files, even on failure). Every
-Hex-touching step runs under the configured `[tools.trellis.publish] retry` backoff policy.
+`gleam.toml`. Trellis retries Hex checks and transient dependency download
+failures under `publish.retry`. It runs builds and tests once and never
+retries an upload without `--report`.
+
 `--tag lat_core-v1.2.0` resolves a pushed tag to its package and refuses to
 publish if the tag version doesn't match `gleam.toml`; `--all-untagged`
 publishes everything not yet on Hex, enabling a single publish run per release
@@ -587,7 +589,8 @@ Exit `1` means approval is pending. Approve the uploads on Hex, then rerun the
 same commit with the same key and a new report path. On exit `3`, check the
 report and Hex before retrying.
 
-`lockfile refresh` scopes `gleam deps download` to one package, with retry.
+`lockfile refresh` runs `gleam deps download` one package at a time and
+retries only transient download failures.
 Refreshing the whole workspace at once is what gets a runner rate-limited by
 Hex. `trellis ci tag-package <tag>` resolves `$GITHUB_REF_NAME` to a package
 name for shell substitution.

@@ -522,7 +522,7 @@ fn bundle_report_does_not_repeat_an_unconfirmed_publish() {
 
 #[test]
 fn bundle_validation_and_publish_failures_remove_staging_directory() {
-    for step in ["build", "publish"] {
+    for step in ["build", "test", "publish"] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         workspace(root);
@@ -532,12 +532,14 @@ fn bundle_validation_and_publish_failures_remove_staging_directory() {
             &config,
             &text.replace(
                 "[tools.trellis.publish.bundle]",
-                "[tools.trellis.publish.retry]\nattempts = 1\n[tools.trellis.publish.bundle]",
+                "[tools.trellis.publish.retry]\nattempts = 2\ninitial_delay = \"1ms\"\n[tools.trellis.publish.bundle]",
             ),
         );
         let original = fs::read_to_string(root.join("packages/lib_a/gleam.toml")).unwrap();
         let fake = fake_gleam(root, step);
         publish(root, &fake).assert().failure();
+        let log = fs::read_to_string(root.join("gleam-log")).unwrap();
+        assert_eq!(log.lines().filter(|line| line.starts_with(step)).count(), 1);
         assert!(!root.join("published.toml").exists());
         assert_eq!(
             fs::read_to_string(root.join("packages/lib_a/gleam.toml")).unwrap(),

@@ -511,21 +511,25 @@ package, in dependency order:
 
 1. **Idempotency check.** Skip versions already on Hex. With `--report`,
    also check for staged releases and docs before publishing.
-2. **Validation.** `gleam format --check`, `gleam build --warnings-as-errors`,
-   and `gleam test`, run against the original manifest with path deps intact.
+2. **Validation.** `gleam format --check`, `gleam deps download`,
+   `gleam build --warnings-as-errors`, and `gleam test` run against the
+   original manifest with path deps intact.
 3. **Path-dep rewrite.** Computed from the graph, never hand-listed: each
    workspace path dependency becomes the Hex requirement derived from that
    dep's current version, per `path_dep_requirement`. The version map only
    ever holds `hex` members, so a path dependency on a `git_only` or
    `workspace` member needs explicit source bundling; otherwise the rewrite
    fails rather than publishing something Hex could never resolve.
-4. **Publish.** `gleam publish --yes`.
+4. **Publish.** If any path deps changed, run `gleam deps download` again
+   to resolve the Hex requirements. Then run `gleam publish --yes`.
 5. **Restore.** Trellis restores the original `gleam.toml` when publishing
    completes or returns an error.
 
-By default, trellis retries the full `gleam publish --yes` command on failure.
-Use `--report` to [restrict retries](#hex-publish-reports) to writes known
-not to have taken effect.
+Trellis uses `publish.retry` for Hex checks and transient download failures,
+such as Hex rate limits and network timeouts. It never reruns a failed build
+or test. Without `--report`, trellis attempts the upload once. With
+[`--report`](#hex-publish-reports), it retries only writes known not to have
+taken effect.
 
 ```sh
 # Publish the package a pushed tag points at:
@@ -560,7 +564,7 @@ If Hex requires approval, use `--report` from the first run. Set
 `HEXPM_API_KEY` to a key that can publish and read staged uploads for the
 selected packages and their workspace dependencies. A dry run needs no key
 and does not check staging. Without `--report`, trellis checks only public
-versions and can retry a pending upload.
+versions, so a new invocation can resubmit a pending upload.
 
 ```sh
 trellis publish --all-untagged --report publish-results.json
@@ -694,7 +698,7 @@ Consumers install `lib_a` without a separate `lib_b` Hex release.
 
 For `trellis publish lib_a`, trellis creates a temporary package, combines the
 source trees, removes bundled dependency entries, and adds their external
-runtime requirements. It runs `gleam format --check`,
+runtime requirements. It runs `gleam format --check`, `gleam deps download`,
 `gleam build --warnings-as-errors`, and `gleam test` in that directory before
 publishing from it. It keeps the checkout's source, manifests, and lockfiles
 unchanged and removes the temporary package after success or failure.
@@ -796,9 +800,10 @@ publication.
 
 ## Lockfiles
 
-`lockfile refresh --package <pkg>` runs `gleam deps download` for one package
-with retries. Omit `--package` to refresh the whole workspace. Refreshing fewer
-packages reduces requests to Hex.
+`lockfile refresh --package <pkg>` runs `gleam deps download` for one package.
+It uses `publish.retry` for transient download failures, not for version
+conflicts or invalid credentials. Omit `--package` to refresh the whole
+workspace. Refreshing fewer packages reduces requests to Hex.
 
 <a id="two-release-shapes"></a>
 

@@ -8,7 +8,6 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write as IoWrite};
 use std::net::TcpListener;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 fn mock_hex(versions: Vec<(&'static str, Vec<&'static str>)>) -> String {
@@ -104,8 +103,10 @@ fn publish_rewrites_path_deps_and_restores_the_manifest() {
         log,
         concat!(
             "lat_mid gleam format --check\n",
+            "lat_mid gleam deps download\n",
             "lat_mid gleam build --warnings-as-errors\n",
             "lat_mid gleam test\n",
+            "lat_mid gleam deps download\n",
             "lat_mid gleam publish --yes\n",
         )
     );
@@ -144,15 +145,17 @@ fn publish_clears_the_stale_dependency_tree_before_publishing() {
         .assert()
         .success();
 
-    // Validation runs against the tree as resolved; publish must not, or gleam
-    // fails reading the local dependency it just dropped from the manifest.
+    // The second download must start without the stale path dependencies.
+    // The fake Gleam logs the state but does not populate build/packages.
     let state = fs::read_to_string(root.join(".fake/build-state")).unwrap();
     assert_eq!(
         state,
         concat!(
             "lat_mid format present\n",
+            "lat_mid deps present\n",
             "lat_mid build present\n",
             "lat_mid test present\n",
+            "lat_mid deps absent\n",
             "lat_mid publish absent\n",
         )
     );
@@ -984,6 +987,48 @@ fn publish_by_tag_refuses_version_mismatch() {
 }
 
 #[test]
+fn publish_retries_only_dependency_downloads() {
+    for (failure, expected) in [
+        ("build", "format\ndeps\ndeps\nbuild\n"),
+        ("test", "format\ndeps\ndeps\nbuild\ntest\n"),
+        ("publish", "format\ndeps\ndeps\nbuild\ntest\npublish\n"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        copy_fixture_to(root);
+        let gleam = root.join("fake-gleam.sh");
+        write(
+            &gleam,
+            r#"#!/bin/sh
+echo "$1" >> attempts
+if [ "$1" = deps ] && [ ! -f retried ]; then
+  touch retried
+  echo 'The rate limit for the Hex API has been exceeded' >&2
+  exit 1
+fi
+if [ "$1" = "$FAIL" ]; then
+  echo "failed $1" >&2
+  exit 1
+fi
+"#,
+        );
+        common::make_executable(&gleam);
+        trellis(root)
+            .env("TRELLIS_GLEAM_BIN", &gleam)
+            .env("TRELLIS_HEX_API_URL", mock_hex(vec![]))
+            .env("FAIL", failure)
+            .args(["publish", "lat_core"])
+            .assert()
+            .code(3)
+            .stderr(predicate::str::contains(format!("failed {failure}")));
+        assert_eq!(
+            fs::read_to_string(root.join("packages/lat_core/attempts")).unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
 fn publish_restores_manifest_even_when_publish_fails() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -992,9 +1037,9 @@ fn publish_restores_manifest_even_when_publish_fails() {
     let gleam = root.join("fake-gleam.sh");
     write(
         &gleam,
-        "#!/bin/sh\nif [ \"$1\" = publish ]; then echo 'rate limited' >&2; echo attempt >> attempts; exit 1; fi\n",
+        "#!/bin/sh\nif [ \"$1\" = publish ]; then echo 'The rate limit for the Hex API has been exceeded' >&2; echo attempt >> attempts; exit 1; fi\n",
     );
-    fs::set_permissions(&gleam, fs::Permissions::from_mode(0o755)).unwrap();
+    common::make_executable(&gleam);
     let hex = mock_hex(vec![]);
 
     let original = fs::read_to_string(root.join("packages/lat_mid/gleam.toml")).unwrap();
@@ -1006,7 +1051,7 @@ fn publish_restores_manifest_even_when_publish_fails() {
         .failure();
     assert_eq!(
         fs::read_to_string(root.join("packages/lat_mid/attempts")).unwrap(),
-        "attempt\nattempt\n"
+        "attempt\n"
     );
     assert_eq!(
         fs::read_to_string(root.join("packages/lat_mid/gleam.toml")).unwrap(),
