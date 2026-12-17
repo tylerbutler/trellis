@@ -6,13 +6,13 @@
 //!   3. path-dep rewrite computed from the graph, clearing the resolved
 //!      dependency tree the rewrite invalidates,
 //!   4. `gleam publish --yes` with retry (confirmed-safe retries with `--report`),
-//!   5. restore the original gleam.toml (the repo never shows rewritten
-//!      files, even on failure).
+//!   5. restore gleam.toml and the pre-validation state of manifest.toml.
 //!
 //! Packages with `publish.bundle` instead validate and publish a temporary
 //! combined package, leaving checkout manifests and sources untouched.
 
 mod report;
+mod restore;
 
 use crate::hex::{HexClient, StageKind};
 use crate::json::{PublishDocument, PublishOutcome, PublishPackage};
@@ -103,6 +103,9 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
             .collect(),
     };
 
+    if !options.dry_run && targets.iter().any(|idx| !bundles.contains_key(idx)) {
+        restore::install_interrupt_handler()?;
+    }
     let file = options
         .report
         .as_ref()
@@ -355,7 +358,8 @@ fn prepare_and_publish(
         return Ok(());
     }
 
-    // 2. Validate against the *original* manifest (path deps intact).
+    // 2. Validation itself can create or update manifest.toml.
+    let guard = restore::RestoreGuard::save(&member.path, original)?;
     crate::status!("[{}] validating {version}", crate::term::package(name));
     gleam_step(workspace, idx, &["format", "--check"])?;
     // Build and test resolve deps, which touches Hex — retry those.
@@ -366,14 +370,8 @@ fn prepare_and_publish(
         gleam_step(workspace, idx, &["test"])
     })?;
 
-    // 3–5. Rewrite, publish with retry, restore. The guard restores the
-    // original even when publishing fails or panics.
-    let guard = RestoreGuard {
-        path: manifest_path.clone(),
-        original,
-    };
-    std::fs::write(&manifest_path, &rewritten)
-        .with_context(|| format!("failed to write {}", manifest_path.display()))?;
+    // 3–5. Rewrite, publish with retry, restore.
+    guard.rewrite(&rewritten)?;
     // Validation resolved `build/packages` while the rewritten deps were
     // still paths, and gleam cannot swap a local dependency for the Hex
     // release of the same name in place: it drops the local entry, then
@@ -397,27 +395,8 @@ fn prepare_and_publish(
             rewrite.requirement
         );
     }
-    let result = publish(&member.path);
-    drop(guard); // restore gleam.toml before deciding success
-    result
-}
-
-struct RestoreGuard {
-    path: PathBuf,
-    original: String,
-}
-
-impl Drop for RestoreGuard {
-    fn drop(&mut self) {
-        if let Err(err) = std::fs::write(&self.path, &self.original) {
-            // Failing to restore must be loud: the repo now shows a
-            // rewritten gleam.toml.
-            eprintln!(
-                "error: failed to restore {}: {err} — restore it from git before committing",
-                self.path.display()
-            );
-        }
-    }
+    publish(&member.path)?;
+    guard.restore()
 }
 
 /// Run one gleam step in the member's directory, streaming output to the
@@ -434,10 +413,8 @@ fn gleam_step_in(path: &std::path::Path, name: &str, args: &[&str]) -> Result<()
         crate::term::package(name),
         crate::term::dim(&format!("$ gleam {}", args.join(" ")))
     );
-    let status = Command::new(&gleam)
-        .args(args)
-        .current_dir(path)
-        .status()
+    let status = restore::spawn(Command::new(&gleam).args(args).current_dir(path))
+        .and_then(|child| child.wait())
         .with_context(|| format!("failed to run `{gleam}` — is gleam installed?"))?;
     if !status.success() {
         bail!("`gleam {}` failed for `{name}`", args.join(" "));

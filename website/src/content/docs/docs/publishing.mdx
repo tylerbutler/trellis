@@ -520,8 +520,13 @@ package, in dependency order:
    `workspace` member needs explicit source bundling; otherwise the rewrite
    fails rather than publishing something Hex could never resolve.
 4. **Publish.** `gleam publish --yes`.
-5. **Restore.** Trellis restores the original `gleam.toml` when publishing
-   completes or returns an error.
+5. **Restore.** Trellis restores `gleam.toml` and `manifest.toml` to their
+   state before validation, even if validation or publishing fails. If there
+   was no `manifest.toml`, trellis removes the one Gleam created.
+
+On Ctrl-C or Unix `SIGTERM`, trellis stops the active Gleam process before
+restoring the files. A forced stop such as `SIGKILL` prevents cleanup. After
+an interruption, check both files and the upload status on Hex before retrying.
 
 By default, trellis retries the full `gleam publish --yes` command on failure.
 Use `--report` to [restrict retries](#hex-publish-reports) to writes known

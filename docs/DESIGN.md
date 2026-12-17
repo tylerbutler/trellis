@@ -515,8 +515,8 @@ trellis lockfile refresh [--package <pkg>]
      `path_dep_requirement`. The rewrite map is computed from the graph — the
      hand-maintained `replace-path-deps` list in publish.yml disappears.
   4. **Publish** — `gleam publish --yes`, with retry/backoff.
-  5. **Restore** — put the original `gleam.toml` back (rewrite happens in a temp
-     copy or is reverted; the repo never shows rewritten files).
+  5. **Restore** — return `gleam.toml` and `manifest.toml` to their state before
+     validation, removing the lockfile if Gleam created it.
 - `--report <path>` records a content match, not authorship. Gleam can exit
   successfully without uploading, and Hex can stage an upload. Require native
   package and docs milestones plus a public release with docs. Verify the
@@ -987,8 +987,9 @@ end-to-end suite runs against a fixture workspace with a mocked Hex API.
    (one GET per package, base URL overridable via `TRELLIS_HEX_API_URL` — the
    e2e suite runs against a local mock). Publish validation runs against the
    *original* manifest (path deps intact); the rewrite is computed up front so
-   an unpublishable package fails before validation wastes time, and a drop
-   guard restores `gleam.toml` even when publishing fails. Dev-only path deps
+   an unpublishable package fails before validation wastes time. A guard restores
+   both files on failure. On Ctrl-C or Unix `SIGTERM`, trellis stops the active
+   Gleam child before restoring the files. `SIGKILL` bypasses cleanup. Dev-only path deps
    to unreleasable members are left alone (Hex doesn't ship dev deps); a
    `[dependencies]` path dep to an unreleasable member refuses to publish.
    `tag create --github-release` implies pushing the tag first and creates

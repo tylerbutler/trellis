@@ -121,6 +121,85 @@ fn publish_rewrites_path_deps_and_restores_the_manifest() {
 }
 
 #[test]
+fn publish_restores_the_pre_validation_lockfile_or_its_absence() {
+    for step in ["success", "build", "publish", "INT", "TERM"] {
+        for present in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            copy_fixture_to(root);
+            let member = root.join("packages/lat_mid");
+            let manifest = member.join("gleam.toml");
+            let original = fs::read(&manifest).unwrap();
+            let lock = member.join("manifest.toml");
+            if !present {
+                fs::remove_file(&lock).unwrap();
+            }
+            let before = present.then(|| fs::read(&lock).unwrap());
+            let gleam = root.join("fake-gleam.sh");
+            write(
+                &gleam,
+                r#"#!/bin/sh
+set -eu
+case "$1" in
+  build) echo validated > manifest.toml ;;
+  publish)
+    grep -q 'lat_core = ">= 1.2.0' gleam.toml
+    echo 'source = "hex"' > manifest.toml
+    touch published
+    case "$STEP" in
+      INT|TERM)
+        kill -"$STEP" "$PPID"
+        sleep 0.1
+        echo late > manifest.toml ;;
+    esac ;;
+esac
+test "$1" != "$STEP"
+"#,
+            );
+            common::make_executable(&gleam);
+            let mut cmd = trellis(root);
+            cmd.env("TRELLIS_GLEAM_BIN", &gleam)
+                .env("TRELLIS_HEX_API_URL", mock_hex(vec![]))
+                .env("STEP", step)
+                .args(["publish", "lat_mid"]);
+            match step {
+                "success" => cmd.assert().success(),
+                "INT" | "TERM" => cmd
+                    .assert()
+                    .code(3)
+                    .stderr(predicate::str::contains("publish interrupted")),
+                _ => cmd.assert().code(3),
+            };
+            assert_eq!(member.join("published").exists(), step != "build");
+            assert_eq!(fs::read(&manifest).unwrap(), original, "{step}");
+            match before {
+                Some(bytes) => assert_eq!(fs::read(&lock).unwrap(), bytes, "{step}"),
+                None => assert!(!lock.try_exists().unwrap(), "{step}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn publish_refuses_to_validate_if_the_lockfile_cannot_be_saved() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    let lock = root.join("packages/lat_mid/manifest.toml");
+    fs::remove_file(&lock).unwrap();
+    std::os::unix::fs::symlink("missing", &lock).unwrap();
+    trellis(root)
+        .env("TRELLIS_GLEAM_BIN", install_fake_gleam(root))
+        .env("TRELLIS_HEX_API_URL", mock_hex(vec![]))
+        .args(["publish", "lat_mid"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("manifest.toml"));
+    assert!(lock.is_symlink());
+    assert!(!root.join(".fake/gleam-log").exists());
+}
+
+#[test]
 fn publish_clears_the_stale_dependency_tree_before_publishing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -436,6 +515,7 @@ fn report_fixture(root: &Path, scenario: &'static str) -> assert_cmd::Command {
         r#"#!/bin/sh
 set -eu
 package=${PWD##*/}
+if [ "$1" = publish ]; then echo 'source = "hex"' > manifest.toml; fi
 cd "$FAKE_ROOT"
 if [ "$1" = format ] && [ "$package" = "${FAIL_VALIDATION:-}" ]; then exit 1; fi
 if [ "$1" = --version ]; then
@@ -836,10 +916,11 @@ fn report_verifies_public_bytes_and_retries_only_the_rejected_step() {
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        report_fixture(root, scenario)
-            .arg("lat_mid")
-            .assert()
-            .success();
+        let mut cmd = report_fixture(root, scenario);
+        let lock = root.join("packages/lat_mid/manifest.toml");
+        let original = fs::read(&lock).unwrap();
+        cmd.arg("lat_mid").assert().success();
+        assert_eq!(fs::read(lock).unwrap(), original);
         assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), calls);
         assert_eq!(
             fs::read_to_string(root.join("writes")).unwrap(),
@@ -886,6 +967,8 @@ fn report_fails_closed_without_replaying_uncertain_uploads() {
         let mut cmd = report_fixture(root, scenario);
         let manifest = root.join("packages/lat_mid/gleam.toml");
         let original = fs::read(&manifest).unwrap();
+        let lock = root.join("packages/lat_mid/manifest.toml");
+        fs::remove_file(&lock).unwrap();
         cmd.arg("--all-untagged").assert().code(3);
         assert_eq!(
             fs::read_to_string(root.join("calls")).unwrap(),
@@ -898,6 +981,7 @@ fn report_fails_closed_without_replaying_uncertain_uploads() {
             "{scenario}"
         );
         assert_eq!(fs::read(&manifest).unwrap(), original);
+        assert!(!lock.try_exists().unwrap(), "{scenario}");
         if matches!(scenario, "lost_before" | "lost_after" | "docs_failed") {
             assert!(root.join("read-release").exists(), "{scenario}");
         }
