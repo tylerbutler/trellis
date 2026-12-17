@@ -351,7 +351,7 @@ fn invoke(
     })?;
     package.outcome = PublishOutcome::Unknown;
     let evidence = Evidence::read(BufReader::new(child.take_stderr().expect("piped stderr")));
-    Ok((child.wait()?, evidence?))
+    Ok((super::restore::wait(child)?, evidence?))
 }
 
 // Only a failed spawn or an explicit Hex rate-limit rejection permits replay.

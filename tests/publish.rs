@@ -147,10 +147,11 @@ case "$1" in
     echo 'source = "hex"' > manifest.toml
     touch published
     case "$STEP" in
-      INT|TERM)
-        kill -"$STEP" "$PPID"
-        sleep 0.1
-        echo late > manifest.toml ;;
+      INT) kill -INT "$PPID"; sleep 0.1; echo late > manifest.toml ;;
+      TERM)
+        # A launcher waits for Gleam instead of replacing itself with exec.
+        sh -c 'kill -TERM "$1"; sleep 0.2; echo late > manifest.toml' gleam "$PPID"
+        wait ;;
     esac ;;
 esac
 test "$1" != "$STEP"
@@ -177,6 +178,41 @@ test "$1" != "$STEP"
                 None => assert!(!lock.try_exists().unwrap(), "{step}"),
             }
         }
+    }
+}
+
+#[test]
+fn publish_preserves_edits_to_gleam_toml_during_validation() {
+    for status in ["0", "1"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        copy_fixture_to(root);
+        let member = root.join("packages/lat_mid");
+        let manifest = member.join("gleam.toml");
+        let original = fs::read_to_string(&manifest).unwrap();
+        let gleam = root.join("fake-gleam.sh");
+        write(
+            &gleam,
+            r#"#!/bin/sh
+case "$1" in
+  format) echo '# local edit' >> gleam.toml; exit "$FORMAT_STATUS" ;;
+  publish) touch published ;;
+esac
+"#,
+        );
+        common::make_executable(&gleam);
+        trellis(root)
+            .env("TRELLIS_GLEAM_BIN", &gleam)
+            .env("TRELLIS_HEX_API_URL", mock_hex(vec![]))
+            .env("FORMAT_STATUS", status)
+            .args(["publish", "lat_mid"])
+            .assert()
+            .code(3);
+        assert_eq!(
+            fs::read_to_string(&manifest).unwrap(),
+            format!("{original}# local edit\n")
+        );
+        assert!(!member.join("published").exists());
     }
 }
 
@@ -515,7 +551,10 @@ fn report_fixture(root: &Path, scenario: &'static str) -> assert_cmd::Command {
         r#"#!/bin/sh
 set -eu
 package=${PWD##*/}
-if [ "$1" = publish ]; then echo 'source = "hex"' > manifest.toml; fi
+if [ "$1" = publish ]; then
+  echo 'source = "hex"' > manifest.toml
+  if [ "$CASE" = restore_failed ]; then mv manifest.toml saved; mkdir manifest.toml; fi
+fi
 cd "$FAKE_ROOT"
 if [ "$1" = format ] && [ "$package" = "${FAIL_VALIDATION:-}" ]; then exit 1; fi
 if [ "$1" = --version ]; then
@@ -904,6 +943,19 @@ fn report_refuses_terminal_or_invalid_stages_and_missing_credentials() {
             );
         }
     }
+}
+
+#[test]
+fn report_keeps_a_verified_match_when_local_cleanup_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    report_fixture(root, "restore_failed")
+        .arg("lat_mid")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("failed to restore"))
+        .stderr(predicate::str::contains("could not confirm publication").not());
+    assert_eq!(read_report(root)["packages"][0]["outcome"], "matched");
 }
 
 #[test]

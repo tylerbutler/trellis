@@ -1527,6 +1527,7 @@ dependencies = [
  "predicates",
  "regex",
  "regex-automata",
+ "rustix",
  "saphyr-parser",
  "semver",
  "serde",

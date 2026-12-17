@@ -572,8 +572,8 @@ against the Hex API (already-published versions are skipped), validation (`gleam
 `build --warnings-as-errors`, `test`), then a path-dep rewrite computed from
 the graph — each workspace path dep becomes the Hex requirement derived from
 that dep's current version (`minor`, `patch`, or `exact`, per `path_dep_requirement`) —
-followed by `gleam publish --yes`, and finally restoration of the original
-`gleam.toml` (the repo never shows rewritten files, even on failure). Every
+followed by `gleam publish --yes`. Trellis undoes its `gleam.toml` rewrite and
+restores the pre-validation lockfile, or removes it if Gleam created it. Every
 Hex-touching step runs under the configured `[tools.trellis.publish] retry` backoff policy.
 `--tag lat_core-v1.2.0` resolves a pushed tag to its package and refuses to
 publish if the tag version doesn't match `gleam.toml`; `--all-untagged`

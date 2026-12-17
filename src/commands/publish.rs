@@ -283,7 +283,7 @@ fn publish_targets(
         }
     }
     if errors > 0 {
-        bail!("could not confirm publication of {errors} package(s); check the publish report");
+        bail!("errors for {errors} package(s); check the messages above and the publish report");
     }
     if !complete {
         eprintln!("Approve staged uploads on Hex, then rerun this commit with a new report path.");
@@ -359,7 +359,7 @@ fn prepare_and_publish(
     }
 
     // 2. Validation itself can create or update manifest.toml.
-    let guard = restore::RestoreGuard::save(&member.path, original)?;
+    let guard = restore::RestoreGuard::save(&member.path)?;
     crate::status!("[{}] validating {version}", crate::term::package(name));
     gleam_step(workspace, idx, &["format", "--check"])?;
     // Build and test resolve deps, which touches Hex — retry those.
@@ -371,7 +371,7 @@ fn prepare_and_publish(
     })?;
 
     // 3–5. Rewrite, publish with retry, restore.
-    guard.rewrite(&rewritten)?;
+    guard.rewrite(original, &rewritten)?;
     // Validation resolved `build/packages` while the rewritten deps were
     // still paths, and gleam cannot swap a local dependency for the Hex
     // release of the same name in place: it drops the local entry, then
@@ -414,7 +414,7 @@ fn gleam_step_in(path: &std::path::Path, name: &str, args: &[&str]) -> Result<()
         crate::term::dim(&format!("$ gleam {}", args.join(" ")))
     );
     let status = restore::spawn(Command::new(&gleam).args(args).current_dir(path))
-        .and_then(|child| child.wait())
+        .and_then(restore::wait)
         .with_context(|| format!("failed to run `{gleam}` — is gleam installed?"))?;
     if !status.success() {
         bail!("`gleam {}` failed for `{name}`", args.join(" "));

@@ -518,15 +518,20 @@ package, in dependency order:
    dep's current version, per `path_dep_requirement`. The version map only
    ever holds `hex` members, so a path dependency on a `git_only` or
    `workspace` member needs explicit source bundling; otherwise the rewrite
-   fails rather than publishing something Hex could never resolve.
+   fails rather than publishing something Hex could never resolve. If you
+   edit `gleam.toml` during validation, trellis stops before the rewrite
+   and keeps your edits.
 4. **Publish.** `gleam publish --yes`.
-5. **Restore.** Trellis restores `gleam.toml` and `manifest.toml` to their
-   state before validation, even if validation or publishing fails. If there
-   was no `manifest.toml`, trellis removes the one Gleam created.
+5. **Restore.** Trellis undoes its `gleam.toml` rewrite and restores the
+   original `manifest.toml`, even if validation or publishing fails. If
+   there was no lockfile before validation, trellis removes the one Gleam
+   created.
 
-On Ctrl-C or Unix `SIGTERM`, trellis stops the active Gleam process before
-restoring the files. A forced stop such as `SIGKILL` prevents cleanup. After
-an interruption, check both files and the upload status on Hex before retrying.
+On Unix, Ctrl-C or `SIGTERM` stops the Gleam process group before trellis
+restores the files. This includes launchers and their children unless they
+leave the group. On Windows, Ctrl-C stops only the direct child. A forced
+stop such as `SIGKILL` prevents cleanup. After an interruption, check both
+files and the upload status on Hex before retrying.
 
 By default, trellis retries the full `gleam publish --yes` command on failure.
 Use `--report` to [restrict retries](#hex-publish-reports) to writes known
