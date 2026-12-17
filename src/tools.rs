@@ -52,14 +52,20 @@ impl std::fmt::Display for DownloadFailure {
 
 // Only for `deps download`: these diagnostics cannot prove an upload was rejected.
 fn transient_download(stderr: &[u8]) -> bool {
-    // Gleam wraps dependency resolver errors across lines.
+    // Gleam quotes file names and wraps dependency errors across lines.
+    // Ignore quoted paths even when their names look like network errors.
     let text = String::from_utf8_lossy(stderr)
-        .split_whitespace()
+        .split('"')
+        .step_by(2)
+        .flat_map(str::split_whitespace)
         .collect::<Vec<_>>()
         .join(" ")
         .to_ascii_lowercase();
     // The response body can quote a different error. Use the actual status.
-    if let Some((_, response)) = text.split_once("unexpected response was sent by hex: ") {
+    if let Some((_, response)) = text
+        .split_once("unexpected response was sent by hex: ")
+        .or_else(|| text.split_once("the requested url returned error: "))
+    {
         let code = response
             .split_whitespace()
             .next()

@@ -1029,35 +1029,42 @@ fi
 }
 
 #[test]
-fn publish_restores_manifest_even_when_publish_fails() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path();
-    copy_fixture_to(root);
-    // gleam fails only on `publish`, after validation passes.
-    let gleam = root.join("fake-gleam.sh");
-    write(
-        &gleam,
-        "#!/bin/sh\nif [ \"$1\" = publish ]; then echo 'The rate limit for the Hex API has been exceeded' >&2; echo attempt >> attempts; exit 1; fi\n",
-    );
-    common::make_executable(&gleam);
-    let hex = mock_hex(vec![]);
-
-    let original = fs::read_to_string(root.join("packages/lat_mid/gleam.toml")).unwrap();
-    trellis(root)
-        .env("TRELLIS_GLEAM_BIN", &gleam)
-        .env("TRELLIS_HEX_API_URL", &hex)
-        .args(["publish", "lat_mid"])
-        .assert()
-        .failure();
-    assert_eq!(
-        fs::read_to_string(root.join("packages/lat_mid/attempts")).unwrap(),
-        "attempt\n"
-    );
-    assert_eq!(
-        fs::read_to_string(root.join("packages/lat_mid/gleam.toml")).unwrap(),
-        original,
-        "gleam.toml must be restored after a failed publish"
-    );
+fn publish_restores_manifest_after_download_or_upload_failure() {
+    for (failure, expected) in [
+        ("deps", "format\ndeps\nbuild\ntest\ndeps\ndeps\n"),
+        ("publish", "format\ndeps\nbuild\ntest\ndeps\npublish\n"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        copy_fixture_to(root);
+        let gleam = root.join("fake-gleam.sh");
+        write(
+            &gleam,
+            r#"#!/bin/sh
+echo "$1" >> attempts
+if [ "$1" = "$FAIL" ] && grep -Fq 'lat_core = ">= 1.2.0' gleam.toml; then
+  echo 'The rate limit for the Hex API has been exceeded' >&2
+  exit 1
+fi
+"#,
+        );
+        common::make_executable(&gleam);
+        let package = root.join("packages/lat_mid");
+        let manifest = package.join("gleam.toml");
+        let original = fs::read(&manifest).unwrap();
+        trellis(root)
+            .env("TRELLIS_GLEAM_BIN", &gleam)
+            .env("TRELLIS_HEX_API_URL", mock_hex(vec![]))
+            .env("FAIL", failure)
+            .args(["publish", "lat_mid"])
+            .assert()
+            .code(3);
+        assert_eq!(
+            fs::read_to_string(package.join("attempts")).unwrap(),
+            expected
+        );
+        assert_eq!(fs::read(&manifest).unwrap(), original);
+    }
 }
 
 #[test]
