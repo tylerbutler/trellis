@@ -1,0 +1,5 @@
+component: publish
+kind: Added
+body: |-
+  **`trellis publish --report <path>` records each package's Hex outcome in a new JSON file.** Read it even on failure. `matched` includes the verified public tarball's SHA-256, not proof of who published it. `skipped` means trellis made no publish call. For `unknown`, check Hex before resuming. With `--report`, trellis never retries a package upload that might have succeeded.
+time: 2026-12-17T12:48:28-08:00

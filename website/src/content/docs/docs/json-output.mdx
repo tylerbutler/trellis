@@ -58,6 +58,7 @@ commands pretty-print, some emit one line for shell-variable capture).
 | `version apply --json` | `trellis.version_apply/1`<br />`{schema, bumped[], lockfiles[], adopted[], fragments_retained}` |
 | `release pr --json` | `trellis.release_pr/1`<br />`{schema, outcome, base, branch, pr_number?, pr_url?, pr_action?, bumped[]}` |
 | `tag plan --json` | `trellis.tag_plan/2`<br />`{schema, tags[]}` |
+| `publish --report <path>` | `trellis.publish/1`<br />`{schema, packages[]}` |
 | `ci tag-package --json` | `trellis.ci_tag_package/1`<br />`{schema, name, path, version, tag_kind, tag_version \| tag_series}` |
 | `doctor --format json` | `trellis.doctor/1`<br />`{schema, ok, packages, configless, auto_members, findings[], fixes[], applied[], package_lifecycles[]}` |
 
@@ -81,6 +82,11 @@ Notes:
   `bumped`. Optional identity fields are absent when unknown. Errors do not
   emit a success payload. See [CI outcomes](/docs/publishing/#ci-outcomes)
   for the equivalent `--github-output` keys.
+- `publish` writes to a new file, not stdout. Read it even on failure.
+  Each selected package has `package`, `version` and `outcome` (`matched`,
+  `skipped` or `unknown`). Only `matched` includes `sha256`, the lowercase
+  hexadecimal digest of the public Hex tarball. See [Hex publish reports](/docs/publishing/#hex-publish-reports)
+  for retry rules and what a match proves.
 - `run`/`exec` use the same `results[]` fields: `package`, `path`, `status`
   (`success` | `failed` | `skipped`), `duration_ms`. A failed entry also
   includes `exit_code` and `command`. `duration_ms`'s presence is stable, its

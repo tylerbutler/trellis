@@ -8,15 +8,16 @@ import Callout from "../../../components/Callout.astro";
 Publishing a workspace means turning pending [changelog
 fragments](/docs/changelog/) into version bumps, recording what shipped as git
 tags, and pushing packages to Hex in dependency order with workspace path
-dependencies rewritten to Hex requirements. To retry publication, use the
-same approved release commit: `publish` skips versions already on Hex, and
-`tag create` reconciles existing tags and releases.
+dependencies rewritten to Hex requirements. When resuming a release, use the
+same approved commit. `publish` skips versions already on Hex, and `tag create`
+reconciles existing tags and releases. Check [unknown publish outcomes](#hex-publish-reports)
+before retrying an upload.
 
 ```txt wrap
 trellis release pr [--base <branch>] [--branch <branch>] [--pre <label|none>] [--set <pkg=version>] [--bump <pkg=level>] [--resume] [--auto-pre] [--skip-unchanged] [--prepare-command <command>] [--json | --github-output]
 trellis tag plan [--json] [--force=adopt]
 trellis tag create [--push] [--github-release] [--force=adopt]
-trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run]
+trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run] [--report <path>]
 trellis lockfile refresh [--package <pkg>]
 ```
 
@@ -522,7 +523,9 @@ package, in dependency order:
 5. **Restore.** Trellis restores the original `gleam.toml` when publishing
    completes or returns an error.
 
-Every Hex-touching step runs under the configured `retry` backoff policy.
+By default, trellis retries the full `gleam publish --yes` command on failure.
+Use `--report` to [restrict retries](#hex-publish-reports) to writes known
+not to have taken effect.
 
 ```sh
 # Publish the package a pushed tag points at:
@@ -550,6 +553,57 @@ its dependent's refuses to publish, and
 lifecycle](/docs/configuration-reference/#release-lifecycle).
 
 </Callout>
+
+### Hex publish reports
+
+```sh
+trellis publish --all-untagged --report publish-results.json
+```
+
+Use a new file for each run, outside all package directories. Relative paths
+start at the workspace root. The parent directory must exist. Trellis reserves
+the file before publishing and writes the [JSON report](/docs/json-output/#the-payloads)
+when the command finishes, including on ordinary errors after selection.
+Read it even if the command exits nonzero.
+
+Check `trellis publish --help` for `--report` and require `schema` to be
+`trellis.publish/1`. Treat a missing, stale, malformed or incomplete report
+as unconfirmed. `packages` lists every selected package in dependency order,
+with its `package`, `version` and `outcome`:
+
+- `matched`: Gleam confirmed the package and docs uploads, and Hex lists
+  public docs. Trellis checks the downloaded tarball against Hex's SHA-256
+  and recomputes the inner checksum from its contents to match the one
+  Gleam logged for the upload. `sha256` is the digest of the **whole tarball**.
+- `skipped`: Trellis did not call `gleam publish` for this package. The
+  version might already be on Hex, this might be a dry run, or an earlier
+  error might have stopped the run. A skip does not prove the version exists.
+- `unknown`: Trellis cannot confirm the outcome of a publish call. It stops
+  and exits nonzero. Check Hex for a public or staged release and check the
+  docs before deciding what to resume. Do not automatically rerun the upload.
+
+For example, if Hex accepts `lat_mid` but the response is lost, the result
+is `unknown`, even if the package appears on Hex. A later run that finds
+the version reports `skipped`. Neither result confirms that the docs shipped.
+
+**A match does not prove authorship.** Another publisher could upload
+identical content or replace it later. The report does not identify the
+served docs or prove that this run created the release. Do not use it as
+an attestation of origin.
+
+Report mode uses the configured `publish.retry` limit and backoff. Trellis
+rechecks Hex before retrying a package after a transient failure to start
+Gleam or an explicit Hex rate-limit rejection. If Hex rate-limits only the
+docs upload, trellis can retry `gleam docs publish` from the same prepared
+package after verifying the public package is unchanged and has no docs.
+It checks the digest and docs again afterward. A timeout or a missing
+release permits read-only checks, not another upload.
+
+The report relies on version-specific Gleam output. Trellis accepts Gleam
+1.16.0, 1.17.0, 1.18.0, 1.18.1, 1.19.0, 1.19.1 and 1.19.2. It refuses
+other versions before calling `gleam publish`. Native checks and prompts
+still apply. If Gleam exits successfully without uploading, the outcome
+is `unknown`.
 
 ## Bundling private dependencies
 

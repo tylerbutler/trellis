@@ -82,6 +82,7 @@ fn fake_gleam(root: &Path, fail: &str) -> std::path::PathBuf {
             "#!/bin/sh\nset -eu\nroot='{root}'\n\
              printf '%s\\n' \"$PWD\" >> \"$root/cwd-log\"\n\
              printf '%s\\n' \"$*\" >> \"$root/gleam-log\"\n\
+             if [ \"$1\" = --version ]; then echo 'gleam 1.19.2'; exit 0; fi\n\
              if [ \"$1\" = '{fail}' ]; then exit 1; fi\n\
              if [ \"$1\" = publish ]; then\n\
                cp gleam.toml \"$root/published.toml\"\n\
@@ -485,6 +486,36 @@ fn bundle_configuration_rejects_non_runtime_and_unknown_selections() {
             .assert()
             .failure()
             .stdout(predicate::str::contains("bundle"));
+    }
+}
+
+#[test]
+fn bundle_report_does_not_repeat_an_unconfirmed_publish() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    workspace(root);
+    let fake = fake_gleam(root, "publish");
+    publish(root, &fake)
+        .args(["--report", "report.json"])
+        .assert()
+        .code(3);
+    let doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("report.json")).unwrap()).unwrap();
+    assert_eq!(
+        doc["packages"],
+        serde_json::json!([
+            {"package":"lib_a", "version":"1.0.0", "outcome":"unknown"}
+        ])
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("gleam-log"))
+            .unwrap()
+            .matches("publish --yes")
+            .count(),
+        1
+    );
+    for dir in fs::read_to_string(root.join("cwd-log")).unwrap().lines() {
+        assert!(!Path::new(dir).exists());
     }
 }
 

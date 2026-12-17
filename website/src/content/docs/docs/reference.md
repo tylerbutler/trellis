@@ -460,6 +460,7 @@ Publish packages to Hex, rewriting path deps or bundling private source
 * `--tag <TAG>` — Resolve a pushed tag (e.g. lat_core-v1.2.0) to its package
 * `--all-untagged` — Every `hex`-lifecycle package whose version isn't on Hex yet
 * `--dry-run` — Show packages, dependency rewrites, and source bundles without publishing
+* `--report <PATH>` — Write per-package Hex outcomes to a new JSON file outside package directories (relative to the workspace root)
 
 
 

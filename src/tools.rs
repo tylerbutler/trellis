@@ -41,6 +41,15 @@ pub fn parse_duration(text: &str) -> Result<Duration> {
 pub fn with_retry<T>(
     policy: &RetryConfig,
     what: &str,
+    operation: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    with_retry_if(policy, what, |_| true, operation)
+}
+
+pub fn with_retry_if<T>(
+    policy: &RetryConfig,
+    what: &str,
+    retryable: impl Fn(&anyhow::Error) -> bool,
     mut operation: impl FnMut() -> Result<T>,
 ) -> Result<T> {
     let attempts = policy.attempts.max(1);
@@ -48,6 +57,7 @@ pub fn with_retry<T>(
     for attempt in 1..attempts {
         match operation() {
             Ok(value) => return Ok(value),
+            Err(err) if !retryable(&err) => return Err(err),
             Err(err) => {
                 eprintln!(
                     "warning: {what} failed (attempt {attempt}/{attempts}): {err:#}; retrying in {delay:?}"

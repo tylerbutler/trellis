@@ -516,7 +516,7 @@ this before release day, and `doctor --fix` does the capture up front.
 trellis release pr [--base <branch>] [--branch <branch>]
 trellis tag plan [--json]
 trellis tag create [--push] [--github-release]
-trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run]
+trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run] [--report <path>]
 trellis lockfile refresh [--package <pkg>]
 ```
 
@@ -568,8 +568,7 @@ Repository tags are mutable, never get GitHub Releases, and cannot be passed to
 the three repository tag keys above.
 
 `publish` runs, per package and in dependency order: an idempotency check
-against the Hex API (already-published versions are skipped, so re-running a
-partially failed release is safe), validation (`gleam format --check`,
+against the Hex API (already-published versions are skipped), validation (`gleam format --check`,
 `build --warnings-as-errors`, `test`), then a path-dep rewrite computed from
 the graph — each workspace path dep becomes the Hex requirement derived from
 that dep's current version (`minor`, `patch`, or `exact`, per `path_dep_requirement`) —
@@ -580,6 +579,11 @@ Hex-touching step runs under the configured `[tools.trellis.publish] retry` back
 publish if the tag version doesn't match `gleam.toml`; `--all-untagged`
 publishes everything not yet on Hex, enabling a single publish run per release
 instead of one per tag.
+
+Use [`publish --report <path>`](https://trellis.tylerbutler.com/docs/publishing/#hex-publish-reports)
+to record `matched`, `skipped`, or `unknown` for each selected package. In
+this mode, trellis never retries a package upload that might have succeeded.
+A match verifies the public package contents, not who published them.
 
 `lockfile refresh` scopes `gleam deps download` to one package, with retry.
 Refreshing the whole workspace at once is what gets a runner rate-limited by

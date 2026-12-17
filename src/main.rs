@@ -239,6 +239,9 @@ enum Command {
         /// Show packages, dependency rewrites, and source bundles without publishing
         #[arg(long)]
         dry_run: bool,
+        /// Write per-package Hex outcomes to a new JSON file outside package directories (relative to the workspace root)
+        #[arg(long, value_name = "PATH")]
+        report: Option<PathBuf>,
     },
     /// Lockfile maintenance
     Lockfile {
@@ -872,6 +875,7 @@ fn dispatch(cli: Cli) -> Result<bool> {
             tag,
             all_untagged,
             dry_run,
+            report,
         } => {
             let selector = match (package, tag, all_untagged) {
                 (Some(name), None, false) => commands::publish::Selector::Package(name),
@@ -883,7 +887,11 @@ fn dispatch(cli: Cli) -> Result<bool> {
             };
             commands::publish::run(
                 &workspace,
-                &commands::publish::PublishOptions { selector, dry_run },
+                &commands::publish::PublishOptions {
+                    selector,
+                    dry_run,
+                    report,
+                },
             )
         }
         Command::Lockfile { command } => match command {

@@ -5,20 +5,23 @@
 //!      `test`), Hex-touching steps wrapped in the retry policy,
 //!   3. path-dep rewrite computed from the graph, clearing the resolved
 //!      dependency tree the rewrite invalidates,
-//!   4. `gleam publish --yes` with retry,
+//!   4. `gleam publish --yes` with retry (confirmed-safe retries with `--report`),
 //!   5. restore the original gleam.toml (the repo never shows rewritten
 //!      files, even on failure).
 //!
 //! Packages with `publish.bundle` instead validate and publish a temporary
 //! combined package, leaving checkout manifests and sources untouched.
 
+mod report;
+
 use crate::hex::HexClient;
+use crate::json::{PublishDocument, PublishOutcome, PublishPackage};
 use crate::rewrite;
 use crate::tools;
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub enum Selector {
@@ -34,6 +37,7 @@ pub enum Selector {
 pub struct PublishOptions {
     pub selector: Selector,
     pub dry_run: bool,
+    pub report: Option<PathBuf>,
 }
 
 pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
@@ -99,6 +103,65 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
             .collect(),
     };
 
+    let file = options
+        .report
+        .as_ref()
+        .map(|path| {
+            // Even an empty placeholder under priv/ can become part of the tarball.
+            let path = workspace.root.join(path);
+            let parent = path
+                .parent()
+                .context("missing report directory")?
+                .canonicalize()
+                .with_context(|| {
+                    format!(
+                        "cannot resolve publish report directory for {}",
+                        path.display()
+                    )
+                })?;
+            for member in &workspace.members {
+                if parent.starts_with(member.path.canonicalize()?) {
+                    bail!("write the publish report outside package `{}`", member.name);
+                }
+            }
+            std::fs::File::create_new(&path)
+                .with_context(|| format!("cannot create new publish report {}", path.display()))
+        })
+        .transpose()?;
+    let mut document = PublishDocument {
+        schema: PublishDocument::SCHEMA,
+        packages: targets
+            .iter()
+            .map(|&idx| {
+                let member = &workspace.members[idx];
+                PublishPackage {
+                    package: &member.name,
+                    version: member.version(),
+                    outcome: PublishOutcome::Skipped,
+                }
+            })
+            .collect(),
+    };
+    let result = publish_targets(
+        workspace,
+        options,
+        &bundles,
+        &targets,
+        &mut document.packages,
+    );
+    if let Some(file) = file {
+        serde_json::to_writer_pretty(file, &document).context("failed to write publish report")?;
+    }
+    result
+}
+
+fn publish_targets(
+    workspace: &Workspace,
+    options: &PublishOptions,
+    bundles: &BTreeMap<usize, Vec<usize>>,
+    targets: &[usize],
+    packages: &mut [PublishPackage<'_>],
+) -> Result<bool> {
     let hex = HexClient::from_env();
     let retry = &workspace.config.publish.retry;
     // Path deps are rewritten to Hex requirements derived from the
@@ -113,24 +176,39 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
         .map(|member| (member.name.clone(), member.version().to_string()))
         .collect();
 
-    for idx in targets {
+    for (&idx, package) in targets.iter().zip(packages) {
         let member = &workspace.members[idx];
-        let name = member.name.clone();
-        let version = member.version().to_string();
+        let name = package.package;
+        let version = package.version;
 
         // 1. Idempotency: skip what's already on Hex.
         let published = tools::with_retry(retry, &format!("Hex API check for {name}"), || {
-            hex.published_versions(&name)
+            hex.published_versions(name)
         })?;
-        if published.iter().any(|v| v == &version) {
+        if published.iter().any(|v| v == version) {
             crate::status!(
                 "[{}] {}",
-                crate::term::package(&name),
+                crate::term::package(name),
                 crate::term::dim(&format!("{version} is already on Hex; skipping"))
             );
             continue;
         }
 
+        let mut publish = |path: &Path| {
+            if options.report.is_some() {
+                report::publish(path, package, &hex, retry)
+                    .with_context(|| format!("cannot confirm publication of {name} {version}"))
+            } else {
+                tools::with_retry(retry, &format!("gleam publish for {name}"), || {
+                    gleam_step_in(path, name, &["publish", "--yes"])
+                })
+            }
+        };
+        let success = if options.report.is_some() {
+            "matched"
+        } else {
+            "published"
+        };
         if let Some(bundled) = bundles.get(&idx) {
             let prepared = crate::bundle::prepare(workspace, idx, bundled)
                 .with_context(|| format!("cannot prepare bundle for `{name}`"))?;
@@ -145,17 +223,14 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
                 continue;
             }
             let staged = prepared.stage()?;
-            gleam_step_in(&staged.path, &name, &["format", "--check"])?;
-            for args in [
-                &["build", "--warnings-as-errors"][..],
-                &["test"][..],
-                &["publish", "--yes"][..],
-            ] {
+            gleam_step_in(&staged.path, name, &["format", "--check"])?;
+            for args in [&["build", "--warnings-as-errors"][..], &["test"][..]] {
                 tools::with_retry(retry, &format!("gleam {} for {name}", args[0]), || {
-                    gleam_step_in(&staged.path, &name, args)
+                    gleam_step_in(&staged.path, name, args)
                 })?;
             }
-            crate::status!("[{name}] published {version}");
+            publish(&staged.path)?;
+            crate::status!("[{name}] {success} {version}");
             continue;
         }
 
@@ -175,13 +250,13 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
         if options.dry_run {
             crate::status!(
                 "[{}] {}",
-                crate::term::package(&name),
+                crate::term::package(name),
                 crate::term::dim(&format!("would publish {version}"))
             );
             for rewrite in &rewrites {
                 crate::status!(
                     "[{}] {}",
-                    crate::term::package(&name),
+                    crate::term::package(name),
                     crate::term::dim(&format!(
                         "  {} -> \"{}\"",
                         rewrite.name, rewrite.requirement
@@ -192,7 +267,7 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
         }
 
         // 2. Validate against the *original* manifest (path deps intact).
-        crate::status!("[{}] validating {version}", crate::term::package(&name));
+        crate::status!("[{}] validating {version}", crate::term::package(name));
         gleam_step(workspace, idx, &["format", "--check"])?;
         // Build and test resolve deps, which touches Hex — retry those.
         tools::with_retry(retry, &format!("gleam build for {name}"), || {
@@ -228,20 +303,18 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
         for rewrite in &rewrites {
             crate::status!(
                 "[{}] rewrote {} -> \"{}\"",
-                crate::term::package(&name),
+                crate::term::package(name),
                 rewrite.name,
                 rewrite.requirement
             );
         }
-        let result = tools::with_retry(retry, &format!("gleam publish for {name}"), || {
-            gleam_step(workspace, idx, &["publish", "--yes"])
-        });
+        let result = publish(&member.path);
         drop(guard); // restore gleam.toml before deciding success
         result?;
         crate::status!(
             "[{}] {} {version}",
-            crate::term::package(&name),
-            crate::term::ok("published")
+            crate::term::package(name),
+            crate::term::ok(success)
         );
     }
     Ok(true)

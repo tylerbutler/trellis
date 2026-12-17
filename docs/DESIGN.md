@@ -451,7 +451,7 @@ trellis version apply                             # batch + merge + lockfile pat
 trellis release bootstrap [--dry-run] [--push] [--github-release]
 trellis tag plan [--json]        # packages whose gleam.toml version has no tag yet
 trellis tag create [--push] [--github-release] [--dry-run]
-trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run]
+trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run] [--report <path>]
 trellis lockfile refresh [--package <pkg>]
 ```
 
@@ -504,7 +504,7 @@ trellis lockfile refresh [--package <pkg>]
   repository tag keys for a repository-wide series tag.
 - `publish` performs, per package:
   1. **Idempotency check** — query Hex once; skip if this exact version is already
-     published (makes re-runs of a partially failed release safe).
+     published. Absence does not rule out a staged release.
   2. **Validate** — `gleam format --check`, `gleam build --warnings-as-errors`,
      `gleam test` per configured target; each Hex-touching step wrapped in the
      configured retry/backoff policy (publish.yml's inline `retry()` becomes a
@@ -516,6 +516,14 @@ trellis lockfile refresh [--package <pkg>]
   4. **Publish** — `gleam publish --yes`, with retry/backoff.
   5. **Restore** — put the original `gleam.toml` back (rewrite happens in a temp
      copy or is reverted; the repo never shows rewritten files).
+- `--report <path>` records a content match, not authorship. Gleam can exit
+  successfully without uploading, and Hex can stage an upload. Require native
+  package and docs milestones plus a public release with docs. Verify the
+  downloaded tarball against the release's outer SHA-256 and its contents
+  against the uploading child's inner checksum. Do not rebuild the archive
+  or add a marker. Retry a write only after a transient spawn failure or an
+  explicit rate-limit rejection of that step. A lost response permits reads
+  only, even if the version is still absent.
 - `--tag lattice_core-v1.2.0` resolves a pushed tag to (package, path, version) and
   refuses to publish if the tag version ≠ `gleam.toml` version — this replaces
   `read-gleam-workspace`'s tag mapping *and* adds the missing validation.

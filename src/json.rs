@@ -569,6 +569,33 @@ pub struct Bump<'a> {
     pub updated_dependencies: Vec<UpdatedDependency<'a>>,
 }
 
+/// `trellis publish --report <path>`.
+#[derive(Serialize)]
+pub struct PublishDocument<'a> {
+    pub schema: &'static str,
+    pub packages: Vec<PublishPackage<'a>>,
+}
+
+impl PublishDocument<'_> {
+    pub const SCHEMA: &'static str = "trellis.publish/1";
+}
+
+#[derive(Serialize)]
+pub struct PublishPackage<'a> {
+    pub package: &'a str,
+    pub version: &'a str,
+    #[serde(flatten)]
+    pub outcome: PublishOutcome,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum PublishOutcome {
+    Skipped,
+    Unknown,
+    Matched { sha256: String },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReleaseOutcome {

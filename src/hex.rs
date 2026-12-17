@@ -1,8 +1,21 @@
-//! Minimal Hex API client, used only for the publish idempotency check:
-//! "is this exact version already on Hex?" One GET per package keeps the
-//! Hex interaction budget small; everything else is local TOML work.
+//! Read-only Hex checks. Gleam owns all package and documentation uploads.
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::time::Duration;
+
+const MAX_TARBALL: u64 = 16 * 1024 * 1024;
+
+#[derive(Deserialize)]
+pub struct Release {
+    version: String,
+    package_url: String,
+    pub checksum: String,
+    pub has_docs: bool,
+}
 
 pub struct HexClient {
     base: String,
@@ -47,4 +60,84 @@ impl HexClient {
             Err(err) => Err(err).with_context(|| format!("Hex API request failed: GET {url}")),
         }
     }
+
+    pub fn verify_release(&self, name: &str, version: &str, inner: &str) -> Result<Release> {
+        let url = format!("{}/packages/{name}/releases/{version}", self.base);
+        let release: Release = ureq::get(&url)
+            .config()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .call()?
+            .body_mut()
+            .read_json()?;
+        ensure!(
+            release.version == version && release.package_url.rsplit('/').next() == Some(name),
+            "Hex returned a different release for {name} {version}"
+        );
+        let repo = std::env::var("TRELLIS_HEX_REPO_URL")
+            .unwrap_or_else(|_| "https://repo.hex.pm".to_string());
+        let bytes = ureq::get(format!("{repo}/tarballs/{name}-{version}.tar"))
+            .config()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .build()
+            .call()?
+            .body_mut()
+            .with_config()
+            .limit(MAX_TARBALL)
+            .read_to_vec()?;
+        ensure!(
+            hex_digest(Sha256::new_with_prefix(&bytes)) == release.checksum,
+            "Hex tarball SHA-256 mismatch"
+        );
+        verify_inner(&bytes, inner)?;
+        Ok(release)
+    }
+}
+
+fn hex_digest(hash: Sha256) -> String {
+    hash.finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+// Hex's inner digest covers the raw members in this order, not their tar
+// headers. Never unpack the nested archive or write untrusted paths to disk.
+fn verify_inner(bytes: &[u8], expected: &str) -> Result<()> {
+    let mut parts = BTreeMap::new();
+    for entry in tar::Archive::new(bytes).entries()?.raw(true) {
+        let mut entry = entry?;
+        let name = entry.path_bytes().into_owned();
+        ensure!(
+            entry.header().entry_type().is_file()
+                && matches!(
+                    name.as_slice(),
+                    b"VERSION" | b"metadata.config" | b"contents.tar.gz" | b"CHECKSUM"
+                ),
+            "unexpected Hex tarball entry"
+        );
+        let mut data = Vec::new();
+        entry.read_to_end(&mut data)?;
+        ensure!(
+            parts.insert(name, data).is_none(),
+            "duplicate Hex tarball entry"
+        );
+    }
+    let part = |name: &str| {
+        parts
+            .get(name.as_bytes())
+            .with_context(|| format!("missing Hex tarball entry {name}"))
+    };
+    ensure!(part("VERSION")? == b"3", "unsupported Hex tarball version");
+    let mut hash = Sha256::new();
+    for name in ["VERSION", "metadata.config", "contents.tar.gz"] {
+        hash.update(part(name)?);
+    }
+    let actual = hex_digest(hash);
+    ensure!(
+        actual.eq_ignore_ascii_case(expected)
+            && actual.as_bytes().eq_ignore_ascii_case(part("CHECKSUM")?),
+        "Hex tarball does not match Gleam's inner checksum"
+    );
+    Ok(())
 }
