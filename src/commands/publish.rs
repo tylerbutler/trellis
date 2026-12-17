@@ -1,11 +1,10 @@
 //! `trellis publish` — per package, in topological order:
 //!   1. idempotency check against the Hex API (safe re-runs of a partially
 //!      failed release),
-//!   2. validation (`gleam format --check`, `build --warnings-as-errors`,
-//!      `test`), Hex-touching steps wrapped in the retry policy,
+//!   2. validation (format, download dependencies, build, test),
 //!   3. path-dep rewrite computed from the graph, clearing the resolved
 //!      dependency tree the rewrite invalidates,
-//!   4. `gleam publish --yes` with retry (confirmed-safe retries with `--report`),
+//!   4. `gleam publish --yes` (confirmed-safe retries only with `--report`),
 //!   5. restore gleam.toml and the pre-validation state of manifest.toml.
 //!
 //! Packages with `publish.bundle` instead validate and publish a temporary
@@ -14,6 +13,7 @@
 mod report;
 mod restore;
 
+use crate::config::RetryConfig;
 use crate::hex::{HexClient, StageKind};
 use crate::json::{PublishDocument, PublishOutcome, PublishPackage};
 use crate::rewrite;
@@ -205,11 +205,7 @@ fn publish_targets(
                 bundled,
                 &hex_versions,
                 options.dry_run,
-                |path| {
-                    tools::with_retry(retry, &format!("gleam publish for {name}"), || {
-                        gleam_step_in(path, name, &["publish", "--yes"])
-                    })
-                },
+                |path| gleam_step_in(path, name, &["publish", "--yes"]),
             )?;
             if !options.dry_run {
                 crate::status!(
@@ -317,12 +313,7 @@ fn prepare_and_publish(
             return Ok(());
         }
         let staged = prepared.stage()?;
-        gleam_step_in(&staged.path, name, &["format", "--check"])?;
-        for args in [&["build", "--warnings-as-errors"][..], &["test"][..]] {
-            tools::with_retry(retry, &format!("gleam {} for {name}", args[0]), || {
-                gleam_step_in(&staged.path, name, args)
-            })?;
-        }
+        validate(&staged.path, name, retry)?;
         return publish(&staged.path);
     }
 
@@ -361,16 +352,9 @@ fn prepare_and_publish(
     // 2. Validation itself can create or update manifest.toml.
     let guard = restore::RestoreGuard::save(&member.path)?;
     crate::status!("[{}] validating {version}", crate::term::package(name));
-    gleam_step(workspace, idx, &["format", "--check"])?;
-    // Build and test resolve deps, which touches Hex — retry those.
-    tools::with_retry(retry, &format!("gleam build for {name}"), || {
-        gleam_step(workspace, idx, &["build", "--warnings-as-errors"])
-    })?;
-    tools::with_retry(retry, &format!("gleam test for {name}"), || {
-        gleam_step(workspace, idx, &["test"])
-    })?;
+    validate(&member.path, name, retry)?;
 
-    // 3–5. Rewrite, publish with retry, restore.
+    // 3–5. Rewrite, publish, restore.
     guard.rewrite(original, &rewritten)?;
     // Validation resolved `build/packages` while the rewritten deps were
     // still paths, and gleam cannot swap a local dependency for the Hex
@@ -386,27 +370,28 @@ fn prepare_and_publish(
                 format!("failed to clear resolved deps at {}", resolved.display())
             })?;
         }
-    }
-    for rewrite in &rewrites {
-        crate::status!(
-            "[{}] rewrote {} -> \"{}\"",
-            crate::term::package(name),
-            rewrite.name,
-            rewrite.requirement
-        );
+        for rewrite in &rewrites {
+            crate::status!(
+                "[{}] rewrote {} -> \"{}\"",
+                crate::term::package(name),
+                rewrite.name,
+                rewrite.requirement
+            );
+        }
+        tools::download_deps(&member.path, name, retry, restore::capture_stderr)?;
     }
     publish(&member.path)?;
     guard.restore()
 }
 
-/// Run one gleam step in the member's directory, streaming output to the
-/// terminal. Non-zero exit is an error (which the retry wrapper may absorb).
-fn gleam_step(workspace: &Workspace, idx: usize, args: &[&str]) -> Result<()> {
-    let member = &workspace.members[idx];
-    gleam_step_in(&member.path, &member.name, args)
+fn validate(path: &Path, name: &str, retry: &RetryConfig) -> Result<()> {
+    gleam_step_in(path, name, &["format", "--check"])?;
+    tools::download_deps(path, name, retry, restore::capture_stderr)?;
+    gleam_step_in(path, name, &["build", "--warnings-as-errors"])?;
+    gleam_step_in(path, name, &["test"])
 }
 
-fn gleam_step_in(path: &std::path::Path, name: &str, args: &[&str]) -> Result<()> {
+fn gleam_step_in(path: &Path, name: &str, args: &[&str]) -> Result<()> {
     let gleam = tools::gleam_bin();
     crate::status!(
         "[{}] {}",

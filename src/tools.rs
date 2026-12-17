@@ -4,6 +4,9 @@
 
 use crate::config::RetryConfig;
 use anyhow::{Context, Result, bail};
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 pub fn gleam_bin() -> String {
@@ -35,9 +38,89 @@ pub fn parse_duration(text: &str) -> Result<Duration> {
     }
 }
 
-/// Run `operation` up to `policy.attempts` times with exponential backoff —
-/// publish.yml's inline `retry()` function as a library. Hex rate limits are
-/// why this exists; every Hex-touching step goes through here.
+#[derive(Debug)]
+struct DownloadFailure {
+    package: String,
+    transient: bool,
+}
+
+impl std::fmt::Display for DownloadFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "`gleam deps download` failed for `{}`", self.package)
+    }
+}
+
+// Only for `deps download`: these diagnostics cannot prove an upload was rejected.
+fn transient_download(stderr: &[u8]) -> bool {
+    // Gleam quotes file names and wraps dependency errors across lines.
+    // Ignore quoted paths even when their names look like network errors.
+    let text = String::from_utf8_lossy(stderr)
+        .split('"')
+        .step_by(2)
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_lowercase();
+    // The response body can quote a different error. Use the actual status.
+    if let Some((_, response)) = text
+        .split_once("unexpected response was sent by hex: ")
+        .or_else(|| text.split_once("the requested url returned error: "))
+    {
+        let code = response
+            .split_whitespace()
+            .next()
+            .and_then(|s| s.parse::<u16>().ok());
+        return matches!(code, Some(408 | 429 | 500..=599));
+    }
+    text.contains("the rate limit for the hex api has been exceeded")
+        || text.contains("429 too many requests")
+        || text.contains("error sending request for url")
+        || text.contains("connection reset by peer")
+        || text.contains("connection timed out")
+        || text.contains("operation timed out")
+}
+
+pub fn download_deps(
+    path: &Path,
+    name: &str,
+    retry: &RetryConfig,
+    run: impl Fn(&mut Command) -> std::io::Result<Output>,
+) -> Result<()> {
+    let gleam = gleam_bin();
+    with_retry_if(
+        retry,
+        &format!("deps download for {name}"),
+        |err| {
+            err.downcast_ref::<DownloadFailure>()
+                .is_some_and(|e| e.transient)
+        },
+        || {
+            crate::status!(
+                "[{}] {}",
+                crate::term::package(name),
+                crate::term::dim("$ gleam deps download")
+            );
+            let output = run(Command::new(&gleam)
+                .args(["deps", "download"])
+                .current_dir(path)
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::piped()))
+            .with_context(|| format!("failed to run `{gleam}` — is gleam installed?"))?;
+            std::io::stderr().write_all(&output.stderr)?;
+            if !output.status.success() {
+                bail!(DownloadFailure {
+                    package: name.to_owned(),
+                    transient: output.status.code() == Some(1)
+                        && transient_download(&output.stderr),
+                });
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Run `operation` up to `policy.attempts` times with exponential backoff.
 pub fn with_retry<T>(
     policy: &RetryConfig,
     what: &str,

@@ -1,0 +1,5 @@
+component: lockfile
+kind: Fixed
+body: |-
+  **`trellis lockfile refresh` stops immediately on version conflicts and invalid credentials.** Hex rate limits and transient network errors still use the retry limit and backoff in `publish.retry`.
+time: 2026-12-17T13:56:08-08:00

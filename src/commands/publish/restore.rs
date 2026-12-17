@@ -6,11 +6,11 @@ use anyhow::{Context, Result, bail, ensure};
 use rustix::process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid};
 use shared_child::SharedChild;
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Output};
 use std::sync::{Arc, Mutex};
 
 static ACTIVE: Mutex<Option<Checkout>> = Mutex::new(None);
@@ -53,6 +53,22 @@ pub(super) fn spawn(command: &mut Command) -> io::Result<Arc<SharedChild>> {
         checkout.child = Some(Arc::clone(&child));
     }
     Ok(child)
+}
+
+pub(super) fn capture_stderr(command: &mut Command) -> io::Result<Output> {
+    let child = spawn(command)?;
+    let mut stderr = Vec::new();
+    let read = child
+        .take_stderr()
+        .expect("piped stderr")
+        .read_to_end(&mut stderr);
+    let status = wait(child)?;
+    read?;
+    Ok(Output {
+        status,
+        stdout: Vec::new(),
+        stderr,
+    })
 }
 
 #[cfg(unix)]
