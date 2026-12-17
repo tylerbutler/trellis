@@ -1445,6 +1445,29 @@ fn github_release_token_falls_back_to_gh_auth_token() {
 }
 
 #[test]
+fn github_release_rejects_invalid_github_origin_without_printing_the_url() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    init_repo(root);
+    let url = "https://fixture-user:fixture-value@example.org/owner/repo";
+    git(root, &["remote", "add", "origin", url]);
+
+    trellis(root)
+        .env_remove("TRELLIS_GITHUB_REPO")
+        .env("GITHUB_TOKEN", "test-token")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .args(["tag", "create", "--github-release", "--dry-run"])
+        .assert()
+        .failure()
+        .stdout(predicate::str::contains("fixture-").not())
+        .stderr(predicate::str::contains("not a GitHub repository"))
+        .stderr(predicate::str::contains("TRELLIS_GITHUB_REPO"))
+        .stderr(predicate::str::contains("fixture-").not())
+        .stderr(predicate::str::contains("example.org").not());
+}
+
+#[test]
 fn github_release_without_any_token_fails_with_guidance() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
