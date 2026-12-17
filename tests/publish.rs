@@ -4,12 +4,30 @@ mod common;
 
 use common::{copy_fixture_to, install_fake_gleam, trellis_with_local_http as trellis, write};
 use predicates::prelude::*;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write as IoWrite};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 fn mock_hex(versions: Vec<(&'static str, Vec<&'static str>)>) -> String {
+    serve_hex(move |path| {
+        let package = path.rsplit('/').next()?;
+        let (_, released) = versions.iter().find(|(name, _)| *name == package)?;
+        let releases: Vec<_> = released
+            .iter()
+            .map(|v| serde_json::json!({"version":v}))
+            .collect();
+        Some(
+            serde_json::json!({"releases":releases})
+                .to_string()
+                .into_bytes(),
+        )
+    })
+}
+
+fn serve_hex(response: impl Fn(&str) -> Option<Vec<u8>> + Send + 'static) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}/api", listener.local_addr().unwrap());
     std::thread::spawn(move || {
@@ -32,23 +50,28 @@ fn mock_hex(versions: Vec<(&'static str, Vec<&'static str>)>) -> String {
             }
             let request = String::from_utf8_lossy(&request);
             let path = request.split_whitespace().nth(1).unwrap_or("");
-            let package = path.rsplit('/').next().unwrap_or("");
-            let response = match versions.iter().find(|(name, _)| *name == package) {
-                Some((_, released)) => {
-                    let releases: Vec<String> = released
-                        .iter()
-                        .map(|v| format!("{{\"version\":\"{v}\"}}"))
-                        .collect();
-                    let body = format!("{{\"releases\":[{}]}}", releases.join(","));
-                    format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                        body.len()
-                    )
-                }
-                None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                    .to_string(),
+            let auth = request
+                .lines()
+                .find(|line| line.to_lowercase().starts_with("authorization:"));
+            assert_eq!(
+                auth.map(|line| line.split_once(':').unwrap().1.trim()),
+                path.ends_with("/staged").then_some("test-key")
+            );
+            let body = response(path);
+            let status = if body.as_deref() == Some(b"forbidden") {
+                "403 Forbidden"
+            } else if body.is_some() {
+                "200 OK"
+            } else {
+                "404 Not Found"
             };
-            let _ = stream.write_all(response.as_bytes());
+            let body = body.unwrap_or_default();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body);
         }
     });
     base
@@ -354,6 +377,588 @@ fn publish_dry_run_reports_without_running_gleam() {
 }
 
 #[test]
+fn report_skips_dry_runs_and_existing_versions_and_requires_a_fresh_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    let gleam = install_fake_gleam(root);
+    let hex = mock_hex(vec![("lat_core", vec!["1.2.0"])]);
+    let run = || {
+        let mut cmd = trellis(root);
+        cmd.env("TRELLIS_GLEAM_BIN", &gleam)
+            .env("TRELLIS_HEX_API_URL", &hex)
+            .args(["publish", "--report", "report.json"]);
+        cmd
+    };
+    run()
+        .args(["--all-untagged", "--dry-run"])
+        .assert()
+        .success();
+    let path = root.join("report.json");
+    let report = fs::read(&path).unwrap();
+    let doc: serde_json::Value = serde_json::from_slice(&report).unwrap();
+    assert_eq!(doc["schema"], "trellis.publish/1");
+    let rows = doc["packages"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(
+        rows.iter()
+            .all(|row| row["outcome"] == "skipped" && row.get("sha256").is_none())
+    );
+    run().arg("lat_mid").assert().failure();
+    assert_eq!(fs::read(path).unwrap(), report);
+    fs::create_dir(root.join("packages/lat_mid/priv")).unwrap();
+    trellis(root)
+        .env("TRELLIS_GLEAM_BIN", &gleam)
+        .env("TRELLIS_HEX_API_URL", &hex)
+        .args([
+            "publish",
+            "lat_mid",
+            "--report",
+            "packages/lat_mid/priv/report.json",
+        ])
+        .assert()
+        .failure();
+    assert!(!root.join("packages/lat_mid/priv/report.json").exists());
+    trellis(&root.join("packages/lat_mid"))
+        .env("TRELLIS_HEX_API_URL", &hex)
+        .args(["publish", "--dry-run", "lat_mid", "--report", "nested.json"])
+        .assert()
+        .success();
+    assert!(root.join("nested.json").exists());
+    assert!(!root.join(".fake/gleam-log").exists());
+}
+
+fn report_fixture(root: &Path, scenario: &'static str) -> assert_cmd::Command {
+    copy_fixture_to(root);
+    let script = root.join("fake-gleam.sh");
+    write(
+        &script,
+        r#"#!/bin/sh
+set -eu
+package=${PWD##*/}
+cd "$FAKE_ROOT"
+if [ "$1" = format ] && [ "$package" = "${FAIL_VALIDATION:-}" ]; then exit 1; fi
+if [ "$1" = --version ]; then
+  if [ "$CASE" = unsupported ]; then echo 'gleam 9.0.0'; else echo 'gleam 1.19.2'; fi
+  exit 0
+fi
+reject() {
+  echo 'error: Hex API failure' >&2
+  echo 'There was a problem when using the Hex API.' >&2
+  echo 'This was error from the Hex client library:' >&2
+  if [ "$CASE" = ambiguous ]; then echo 'Unexpected response from Hex:' >&2; fi
+  echo '    The rate limit for the Hex API has been exceeded' >&2
+  exit 1
+}
+case "$*" in
+  "publish --yes")
+    if [ "$CASE" = approval ] || [ "$CASE" = docs_stage ]; then
+      echo "$package" >> calls
+      touch "$package-upload"
+      case "$package" in
+        lat_mid) version=0.5.0 ;;
+        lat_cli) version=0.3.1 ;;
+        *) version=1.0.0 ;;
+      esac
+      echo " INFO Generated Hex package inner checksum checksum=$INNER" >&2
+      echo " Publishing $package v$version" >&2
+      echo ' INFO Publishing package, replace: false' >&2
+      echo ' Publishing documentation' >&2
+      echo ' INFO publishing_documentation' >&2
+      echo ' Published package and documentation' >&2
+      exit 0
+    fi
+    echo package >> calls
+    [ "$package" = lat_mid ] || exit 1
+    [ "$CASE" != noop ] || exit 0
+    [ "$GLEAM_LOG" = gleam_cli::publish=info,gleam_core::hex=info ]
+    echo " INFO Generated Hex package inner checksum checksum=$INNER" >&2
+    if [ "$CASE" = duplicate_checksum ]; then echo " INFO Generated Hex package inner checksum checksum=$INNER" >&2; fi
+    echo ' Publishing lat_mid v0.5.0' >&2
+    echo ' INFO Publishing package, replace: false' >&2
+    [ "$CASE" != ambiguous ] || reject
+    [ "$CASE" != exhausted ] || reject
+    if [ "$CASE" = reject ] || [ "$CASE" = race ] || [ "$CASE" = staged_race ]; then
+      if [ ! -f rejected ]; then touch rejected; reject; fi
+    fi
+    [ "$CASE" != lost_before ] || exit 1
+    echo accepted >> writes
+    [ "$CASE" != lost_after ] || exit 1
+    if [ "$CASE" != missing_docs_event ]; then echo ' Publishing documentation' >&2; fi
+    echo ' INFO publishing_documentation' >&2
+    [ "$CASE" != missing_docs_event ] || reject
+    [ "$CASE" != docs_failed ] || exit 1
+    [ "$CASE" != docs_rejected ] || reject
+    [ "$CASE" != docs_race ] || reject
+    [ "$CASE" != docs_replaced ] || reject
+    [ "$CASE" != existing_docs ] || { touch docs; reject; }
+    touch docs
+    [ "$CASE" != lost_docs ] || exit 1
+    [ "$CASE" != missing_completion ] || exit 0
+    echo '  Published package and documentation' >&2
+    if [ "$CASE" = conflicting ]; then echo 'error: conflicting result' >&2; fi
+    if [ "$CASE" = duplicate ]; then echo '  Published package and documentation' >&2; fi
+    ;;
+  "docs publish")
+    echo docs >> calls
+    echo ' Publishing documentation' >&2
+    echo ' INFO publishing_documentation' >&2
+    touch docs
+    echo '  Published documentation' >&2
+    ;;
+esac
+"#,
+    );
+    common::make_executable(&script);
+    let inner: String = Sha256::digest(b"3metacontents")
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect();
+    let mut tar = tar::Builder::new(Vec::new());
+    for (name, value) in [
+        ("VERSION", "3"),
+        ("metadata.config", "meta"),
+        ("contents.tar.gz", "contents"),
+        ("CHECKSUM", &inner),
+    ] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(value.len() as u64);
+        tar.append_data(&mut header, name, value.as_bytes())
+            .unwrap();
+        if scenario == "duplicate_entry" && name == "VERSION" {
+            tar.append_data(&mut header, name, value.as_bytes())
+                .unwrap();
+        }
+    }
+    let bytes = tar.into_inner().unwrap();
+    let outer: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    write(&root.join("expected-sha256"), &outer);
+    let dir = root.to_owned();
+    let api = serve_hex(move |path| {
+        let stage = |kind: &str, status: &str| {
+            Some(serde_json::json!({
+                "name":"lat_mid", "version":"0.5.0", "kind":kind, "status":status, "checksum":outer
+            }).to_string().into_bytes())
+        };
+        let approved = dir.join("approved").exists();
+        match path {
+            "/api/packages/lat_core/releases/1.2.0" => Some(
+                serde_json::json!({
+                    "version":"1.2.0", "package_url":"https://hex.pm/api/packages/lat_core",
+                    "checksum":outer, "has_docs":true
+                })
+                .to_string()
+                .into_bytes(),
+            ),
+            "/api/packages/lat_mid/releases/0.5.0/staged" => match scenario {
+                "approval" if dir.join("lat_mid-upload").exists() => {
+                    stage("release", if approved { "approved" } else { "staged" })
+                }
+                "staged_race" if dir.join("rejected").exists() => stage("release", "staged"),
+                "expired" | "rejected" | "invalid" => stage("release", scenario),
+                "missing_approved" => stage("release", "approved"),
+                "wrong_kind" => stage("docs", "staged"),
+                "forbidden" => {
+                    let mut requests = fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(dir.join("stage-requests"))
+                        .unwrap();
+                    writeln!(requests, "stage").unwrap();
+                    Some(b"forbidden".to_vec())
+                }
+                _ => None,
+            },
+            "/api/packages/lat_mid/releases/0.5.0/docs/staged" => match scenario {
+                "docs_stage" if dir.join("lat_mid-upload").exists() => {
+                    stage("docs", if approved { "approved" } else { "staged" })
+                }
+                "docs_race" if dir.join("writes").exists() => stage("docs", "staged"),
+                _ => None,
+            },
+            _ if matches!(scenario, "approval" | "docs_stage") => {
+                if path.starts_with("/api/tarballs/") {
+                    return Some(bytes.clone());
+                }
+                let (name, version) = path
+                    .strip_prefix("/api/packages/")?
+                    .split_once("/releases/")?;
+                if version.contains('/')
+                    || !dir.join(format!("{name}-upload")).exists()
+                    || (scenario == "approval" && name == "lat_mid" && !approved)
+                {
+                    return None;
+                }
+                Some(serde_json::json!({
+                    "version":version, "package_url":format!("https://hex.pm/api/packages/{name}"),
+                    "checksum":outer, "has_docs": name != "lat_mid" || approved
+                }).to_string().into_bytes())
+            }
+            "/api/packages/lat_mid/releases/0.5.0" => {
+                if scenario == "race" && dir.join("rejected").exists() {
+                    return Some(
+                        serde_json::json!({
+                            "version":"0.5.0", "package_url":"https://hex.pm/api/packages/lat_mid",
+                            "checksum":outer, "has_docs":true
+                        })
+                        .to_string()
+                        .into_bytes(),
+                    );
+                }
+                if !dir.join("calls").exists() {
+                    return None;
+                }
+                let checked = dir.join("read-release");
+                let prior_read = checked.exists();
+                write(&checked, "");
+                if !dir.join("writes").exists() || scenario == "staged" {
+                    return None;
+                }
+                if scenario == "delayed" && !prior_read {
+                    return None;
+                }
+                let checksum = if (scenario == "wrong_outer" && !prior_read)
+                    || (scenario == "docs_replaced" && prior_read)
+                {
+                    "0".repeat(64)
+                } else {
+                    outer.clone()
+                };
+                let package_url = if scenario == "wrong_release" {
+                    "https://hex.pm/api/packages/lat_core"
+                } else {
+                    "https://hex.pm/api/packages/lat_mid"
+                };
+                Some(serde_json::json!({
+                    "version":"0.5.0", "package_url":package_url,
+                    "checksum":checksum, "has_docs":dir.join("docs").exists() && scenario != "no_docs"
+                }).to_string().into_bytes())
+            }
+            "/api/tarballs/lat_mid-0.5.0.tar" => Some(bytes.clone()),
+            _ => None,
+        }
+    });
+    let mut cmd = trellis(root);
+    cmd.env("TRELLIS_GLEAM_BIN", script)
+        .env("HEXPM_API_KEY", "test-key")
+        .env("TRELLIS_HEX_API_URL", &api)
+        .env("TRELLIS_HEX_REPO_URL", &api)
+        .env("FAKE_ROOT", root)
+        .env("CASE", scenario)
+        .env(
+            "INNER",
+            if scenario == "wrong_inner" {
+                "A".repeat(64)
+            } else {
+                inner
+            },
+        )
+        .args(["publish", "--report", "report.json"]);
+    cmd
+}
+
+fn read_report(root: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(root.join("report.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn report_resumes_after_approval_without_replacing_pending_uploads() {
+    for scenario in ["approval", "docs_stage"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut cmd = report_fixture(root, scenario);
+        write(
+            &root.join("packages/other/gleam.toml"),
+            "name = \"other\"\nversion = \"1.0.0\"\n",
+        );
+        cmd.arg("--all-untagged");
+        let release = scenario == "approval";
+        for run in 0..2 {
+            cmd.assert().code(1);
+            let doc = read_report(root);
+            let row = |name| {
+                doc["packages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|r| r["package"] == name)
+                    .unwrap()
+            };
+            assert_eq!(row("lat_mid")["outcome"], "staged");
+            assert_eq!(
+                row("lat_mid")["kind"],
+                if release { "release" } else { "docs" }
+            );
+            assert_eq!(
+                row("other")["outcome"],
+                if run == 0 { "matched" } else { "skipped" }
+            );
+            if release {
+                assert_eq!(row("lat_cli")["outcome"], "blocked");
+                assert_eq!(row("lat_cli")["blocked_by"], serde_json::json!(["lat_mid"]));
+            } else {
+                assert_eq!(
+                    row("lat_cli")["outcome"],
+                    if run == 0 { "matched" } else { "skipped" }
+                );
+            }
+            fs::rename(
+                root.join("report.json"),
+                root.join(format!("run-{run}.json")),
+            )
+            .unwrap();
+        }
+        write(&root.join("approved"), "");
+        cmd.assert().success();
+        let doc = read_report(root);
+        for row in doc["packages"].as_array().unwrap() {
+            assert_eq!(
+                row["outcome"],
+                if release && row["package"] == "lat_cli" {
+                    "matched"
+                } else {
+                    "skipped"
+                }
+            );
+        }
+        let calls = fs::read_to_string(root.join("calls")).unwrap();
+        let mut names = calls.lines().collect::<Vec<_>>();
+        names.sort();
+        assert_eq!(names, ["lat_cli", "lat_mid", "other"]);
+    }
+}
+
+#[test]
+fn report_blocks_a_single_target_on_a_pending_dependency() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut cmd = report_fixture(root, "approval");
+    write(&root.join("lat_mid-upload"), "");
+    cmd.arg("lat_cli").assert().code(1);
+    assert_eq!(
+        read_report(root)["packages"],
+        serde_json::json!([
+            {"package":"lat_cli", "version":"0.3.1", "outcome":"blocked", "blocked_by":["lat_mid"]}
+        ])
+    );
+    assert!(!root.join("calls").exists());
+}
+
+#[test]
+fn report_keeps_a_failure_even_when_an_independent_package_is_pending() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let mut cmd = report_fixture(root, "approval");
+    write(
+        &root.join("packages/other/gleam.toml"),
+        "name = \"other\"\nversion = \"1.0.0\"\n[dependencies]\nlat_cli = { path = \"../lat_cli\" }\n",
+    );
+    write(
+        &root.join("packages/bad/gleam.toml"),
+        "name = \"bad\"\nversion = \"1.0.0\"\n",
+    );
+    cmd.arg("--all-untagged")
+        .env("FAIL_VALIDATION", "bad")
+        .assert()
+        .code(3);
+    let doc = read_report(root);
+    for (name, outcome) in [
+        ("bad", "failed"),
+        ("lat_mid", "staged"),
+        ("lat_cli", "blocked"),
+        ("other", "blocked"),
+    ] {
+        let row = doc["packages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["package"] == name)
+            .unwrap();
+        assert_eq!(row["outcome"], outcome);
+    }
+    assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), "lat_mid\n");
+}
+
+#[test]
+fn report_does_not_retry_over_a_new_stage() {
+    for scenario in ["staged_race", "docs_race"] {
+        let tmp = tempfile::tempdir().unwrap();
+        report_fixture(tmp.path(), scenario)
+            .arg("lat_mid")
+            .assert()
+            .code(1);
+        assert_eq!(read_report(tmp.path())["packages"][0]["outcome"], "staged");
+        assert_eq!(
+            fs::read_to_string(tmp.path().join("calls")).unwrap(),
+            "package\n"
+        );
+    }
+}
+
+#[test]
+fn report_refuses_terminal_or_invalid_stages_and_missing_credentials() {
+    for (scenario, expected) in [
+        ("expired", "failed"),
+        ("rejected", "failed"),
+        ("invalid", "unknown"),
+        ("wrong_kind", "unknown"),
+        ("missing_approved", "unknown"),
+        ("missing_key", "unknown"),
+        ("forbidden", "unknown"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut cmd = report_fixture(tmp.path(), scenario);
+        if scenario == "missing_key" {
+            cmd.env_remove("HEXPM_API_KEY");
+        }
+        cmd.arg("lat_mid").assert().code(3);
+        assert_eq!(read_report(tmp.path())["packages"][0]["outcome"], expected);
+        assert!(!tmp.path().join("calls").exists());
+        if scenario == "forbidden" {
+            assert_eq!(
+                fs::read_to_string(tmp.path().join("stage-requests")).unwrap(),
+                "stage\n"
+            );
+        }
+    }
+}
+
+#[test]
+fn report_verifies_public_bytes_and_retries_only_the_rejected_step() {
+    for (scenario, calls) in [
+        ("success", "package\n"),
+        ("delayed", "package\n"),
+        ("reject", "package\npackage\n"),
+        ("docs_rejected", "package\ndocs\n"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        report_fixture(root, scenario)
+            .arg("lat_mid")
+            .assert()
+            .success();
+        assert_eq!(fs::read_to_string(root.join("calls")).unwrap(), calls);
+        assert_eq!(
+            fs::read_to_string(root.join("writes")).unwrap(),
+            "accepted\n"
+        );
+        let doc = read_report(root);
+        assert_eq!(
+            doc["packages"][0]["sha256"],
+            fs::read_to_string(root.join("expected-sha256")).unwrap()
+        );
+        assert_eq!(doc["packages"][0]["outcome"], "matched");
+        if scenario == "success" {
+            insta::assert_json_snapshot!(doc, { ".packages[].sha256" => "[outer SHA-256]" });
+        }
+    }
+}
+
+#[test]
+fn report_fails_closed_without_replaying_uncertain_uploads() {
+    for scenario in [
+        "noop",
+        "lost_before",
+        "lost_after",
+        "docs_failed",
+        "lost_docs",
+        "existing_docs",
+        "docs_replaced",
+        "no_docs",
+        "missing_docs_event",
+        "duplicate_checksum",
+        "ambiguous",
+        "missing_completion",
+        "conflicting",
+        "duplicate",
+        "race",
+        "wrong_inner",
+        "wrong_outer",
+        "wrong_release",
+        "duplicate_entry",
+        "staged",
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut cmd = report_fixture(root, scenario);
+        let manifest = root.join("packages/lat_mid/gleam.toml");
+        let original = fs::read(&manifest).unwrap();
+        cmd.arg("--all-untagged").assert().code(3);
+        assert_eq!(
+            fs::read_to_string(root.join("calls")).unwrap(),
+            "package\n",
+            "{scenario}"
+        );
+        assert_eq!(
+            root.join("writes").exists(),
+            !matches!(scenario, "noop" | "lost_before" | "race" | "ambiguous"),
+            "{scenario}"
+        );
+        assert_eq!(fs::read(&manifest).unwrap(), original);
+        if matches!(scenario, "lost_before" | "lost_after" | "docs_failed") {
+            assert!(root.join("read-release").exists(), "{scenario}");
+        }
+        assert_eq!(
+            read_report(root)["packages"],
+            serde_json::json!([
+                {"package":"lat_core","version":"1.2.0","outcome":"skipped"},
+                {"package":"lat_mid","version":"0.5.0","outcome":"unknown"},
+                {"package":"lat_cli","version":"0.3.1","outcome":"blocked","blocked_by":["lat_mid"]}
+            ])
+        );
+    }
+}
+
+#[test]
+fn report_keeps_verified_results_when_a_later_package_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    report_fixture(root, "success")
+        .arg("--all-untagged")
+        .assert()
+        .code(3);
+    assert_eq!(
+        read_report(root)["packages"],
+        serde_json::json!([
+            {"package":"lat_core","version":"1.2.0","outcome":"skipped"},
+            {"package":"lat_mid","version":"0.5.0","outcome":"matched",
+             "sha256":fs::read_to_string(root.join("expected-sha256")).unwrap()},
+            {"package":"lat_cli","version":"0.3.1","outcome":"unknown"}
+        ])
+    );
+}
+
+#[test]
+fn report_stops_after_the_configured_number_of_rejections() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    report_fixture(root, "exhausted")
+        .arg("lat_mid")
+        .assert()
+        .code(3);
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        "package\npackage\n"
+    );
+    assert!(!root.join("writes").exists());
+    assert_eq!(read_report(root)["packages"][0]["outcome"], "failed");
+}
+
+#[test]
+fn report_rejects_unsupported_gleam_before_upload() {
+    let tmp = tempfile::tempdir().unwrap();
+    report_fixture(tmp.path(), "unsupported")
+        .arg("lat_mid")
+        .assert()
+        .code(3);
+    assert!(!tmp.path().join("calls").exists());
+    assert_eq!(read_report(tmp.path())["packages"][0]["outcome"], "failed");
+}
+
+#[test]
 fn publish_by_tag_refuses_version_mismatch() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -387,7 +992,7 @@ fn publish_restores_manifest_even_when_publish_fails() {
     let gleam = root.join("fake-gleam.sh");
     write(
         &gleam,
-        "#!/bin/sh\nif [ \"$1\" = publish ]; then echo 'rate limited' >&2; exit 1; fi\n",
+        "#!/bin/sh\nif [ \"$1\" = publish ]; then echo 'rate limited' >&2; echo attempt >> attempts; exit 1; fi\n",
     );
     fs::set_permissions(&gleam, fs::Permissions::from_mode(0o755)).unwrap();
     let hex = mock_hex(vec![]);
@@ -399,6 +1004,10 @@ fn publish_restores_manifest_even_when_publish_fails() {
         .args(["publish", "lat_mid"])
         .assert()
         .failure();
+    assert_eq!(
+        fs::read_to_string(root.join("packages/lat_mid/attempts")).unwrap(),
+        "attempt\nattempt\n"
+    );
     assert_eq!(
         fs::read_to_string(root.join("packages/lat_mid/gleam.toml")).unwrap(),
         original,

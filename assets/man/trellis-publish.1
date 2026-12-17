@@ -4,7 +4,7 @@
 .SH NAME
 trellis\-publish \- Publish packages to Hex, rewriting path deps or bundling private source
 .SH SYNOPSIS
-\fBtrellis publish\fR [\fB\-C\fR|\fB\-\-directory\fR] [\fB\-\-tag\fR] [\fB\-\-all\-untagged\fR] [\fB\-\-color\fR] [\fB\-\-dry\-run\fR] [\fB\-q\fR|\fB\-\-quiet\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-\-no\-update\-check\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGE\fR] 
+\fBtrellis publish\fR [\fB\-C\fR|\fB\-\-directory\fR] [\fB\-\-tag\fR] [\fB\-\-all\-untagged\fR] [\fB\-\-color\fR] [\fB\-\-dry\-run\fR] [\fB\-q\fR|\fB\-\-quiet\fR] [\fB\-\-report\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-\-no\-update\-check\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIPACKAGE\fR] 
 .SH DESCRIPTION
 Publish packages to Hex, rewriting path deps or bundling private source
 .SH OPTIONS
@@ -38,6 +38,9 @@ Show packages, dependency rewrites, and source bundles without publishing
 .TP
 \fB\-q\fR, \fB\-\-quiet\fR
 Suppress normal\-path output; JSON/report payloads and errors still print
+.TP
+\fB\-\-report\fR \fI<PATH>\fR
+Write Hex outcomes to a new JSON file outside package directories (relative to the workspace root). Requires HEXPM_API_KEY unless dry\-running. Exit 1 for pending approval
 .TP
 \fB\-v\fR, \fB\-\-verbose\fR
 Trace every command trellis shells out to, on stderr

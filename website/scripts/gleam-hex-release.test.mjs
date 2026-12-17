@@ -28,7 +28,7 @@ function harness(options = {}) {
   const statuses = { ...options.statuses };
   const closed = options.closed ?? [];
   const open = options.open ?? [];
-  const env = { RELEASE_SHA: "approved", ...options.env };
+  const env = { RELEASE_SHA: "approved", RUNNER_TEMP: "/tmp", GITHUB_RUN_ATTEMPT: "2", ...options.env };
   const context = {
     repo, eventName: options.event ?? "push", ref: "refs/heads/main",
     payload: { pull_request: options.pr ?? release_pr() },
@@ -69,6 +69,7 @@ function harness(options = {}) {
       events.push(["exec", command, normalize(args)]);
       if (options.fail?.(command, normalize(args))) throw new Error("Command failed");
       if (command === "git" && args[0] === "checkout") head = args.at(-1);
+      return args[0] === "publish" ? options.publish_exit ?? 0 : 0;
     },
   };
   return {
@@ -84,6 +85,7 @@ function harness(options = {}) {
         require: () => { throw new Error("Use the injected github-script runtime modules"); },
         core: {
           info: message => events.push(["info", message]),
+          setFailed: message => events.push(["failed", message]),
           setOutput: (name, value) => { outputs[name] = value; },
         },
       };
@@ -341,7 +343,7 @@ test("publication pins checkout, reports pending, publishes before tags, then re
   assert.deepEqual(h.events.filter(e => e[0] !== "api"), [
     ["exec", "git", ["rev-parse", "HEAD"]],
     ["status", "trellis/release", "pending", "approved"],
-    ["exec", "trellis", ["publish", "--all-untagged"]],
+    ["exec", "trellis", ["publish", "--all-untagged", "--report", "/tmp/trellis-publish-2.json"]],
     ["exec", "trellis", ["tag", "create", "--push", "--github-release"]],
     ["status", "trellis/release", "success", "approved"],
   ]);
@@ -349,6 +351,18 @@ test("publication pins checkout, reports pending, publishes before tags, then re
   const wrong_checkout = harness({ head: "later_release" });
   await assert.rejects(wrong_checkout.run("publish"), /checkout changed/);
   assert.equal(wrong_checkout.events.filter(e => e[0] === "status").length, 0);
+});
+
+test("pending Hex approval leaves the same merge resumable without tagging", async () => {
+  const h = harness({ head: "approved", publish_exit: 1 });
+  await h.run("publish");
+  assert.equal(h.statuses.approved[0].state, "pending");
+  assert.equal(h.events.some(e => e[0] === "exec" && e[2][0] === "tag"), false);
+  assert.equal(h.outputs.complete, undefined);
+  assert.ok(h.events.some(e => e[0] === "failed"));
+  const retry = harness({ event: "pull_request", statuses: h.statuses });
+  await retry.run("select");
+  assert.equal(retry.outputs.publish_sha, "approved");
 });
 
 test("failed publication never tags and failed tagging never reports successful completion", async () => {

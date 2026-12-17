@@ -252,17 +252,17 @@ It is an example for packages on Hex, not trellis's own Cargo release pipeline.
 
 ### Setup
 
-- Set the repository variable `TRELLIS_VERSION` to `1.4.0` or a later release
-  that supports these release PR options; do not use `latest`.
+- Pin `TRELLIS_VERSION` to a release that supports staged uploads with
+  [`publish --report`](/docs/publishing/#hex-publish-reports); do not use `latest`.
   For an unreleased change, use a [reviewed source snapshot](#optional-source-installation).
   The example also pins Gleam and Erlang/OTP; change those pins to
-  versions supported by your packages.
+  versions supported by your packages and report mode.
 - Install a GitHub App on the workspace repository with **Contents**,
   **Pull requests**, and **Commit statuses** read/write permissions. Store its
   ID and private key as `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`.
   Preparation uses the App token so its branch push and PR creation trigger
   ordinary validation workflows; the default Actions token does not.
-- Store a Hex API key that can publish the workspace's packages as
+- Store a Hex API key that can publish and read staged uploads for the workspace's packages as
   `HEXPM_API_KEY`. The workflow exposes it only to the merge publication step.
   The workflow token needs `contents: write`, `pull-requests: read`, and
   `statuses: write` for tags, releases, merge checks, and publication status.
@@ -370,9 +370,15 @@ publishes. The workflow checks out its immutable `merge_commit_sha`, writes
 `trellis/release: pending`, and runs:
 
 ```sh
-trellis publish --all-untagged
+trellis publish --all-untagged --report "$RUNNER_TEMP/trellis-publish-$GITHUB_RUN_ATTEMPT.json"
 trellis tag create --push --github-release
 ```
+
+The workflow tags only on exit `0` from `publish`. On exit `1`, the job
+stops with a failed step so you can rerun it, but `trellis/release` stays
+pending. Approve the staged uploads on Hex, then rerun the **merge-event**
+workflow with the same Hex key. Repeat if another package needs approval.
+On exit `3`, check Hex and the job log before retrying.
 
 Success means **both** commands completed. Failure leaves a failed or pending
 status, never a successful fallback. Before preparing another release, the

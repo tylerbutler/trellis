@@ -22,6 +22,10 @@ Every command uses the same four codes. Branch on **1 versus 3** to tell a works
 A failed task exits `1`; trellis does not propagate the child's own exit code.
 If `gleam test` exits `3`, trellis still exits `1`.
 
+[`publish --report`](/docs/publishing/#hex-publish-reports) exits `1` while
+Hex approval is pending. A failed or unconfirmed publication takes precedence
+and exits `3`, even if other packages succeeded.
+
 ```yaml
 - name: Check the workspace
   run: |

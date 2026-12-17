@@ -1,0 +1,15 @@
+---
+source: tests/publish.rs
+expression: doc
+---
+{
+  "packages": [
+    {
+      "outcome": "matched",
+      "package": "lat_mid",
+      "sha256": "[outer SHA-256]",
+      "version": "0.5.0"
+    }
+  ],
+  "schema": "trellis.publish/1"
+}

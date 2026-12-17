@@ -1,5 +1,5 @@
 # Copy to .github/workflows/gleam-hex-release.yml in a Gleam workspace.
-# Set TRELLIS_VERSION to 1.4.0 or a later compatible release.
+# Pin TRELLIS_VERSION to a release with staged upload support in publish --report.
 # For unreleased changes, leave it empty and use a reviewed .github/trellis snapshot.
 name: Gleam Hex release
 
@@ -95,7 +95,7 @@ jobs:
         uses: erlef/setup-beam@v1.24.1
         with:
           otp-version: "28.1"
-          gleam-version: "1.13.0"
+          gleam-version: "1.19.2"
 
       - name: Install trellis
         if: steps.select.outputs.publish_sha != '' || steps.select.outputs.prepare == 'true'
@@ -135,7 +135,14 @@ jobs:
             });
             await status("pending");
             try {
-              await exec.exec("trellis", ["publish", "--all-untagged"]);
+              const report = `${process.env.RUNNER_TEMP}/trellis-publish-${process.env.GITHUB_RUN_ATTEMPT}.json`;
+              const code = await exec.exec("trellis", ["publish", "--all-untagged", "--report", report],
+                { ignoreReturnCode: true });
+              if (code === 1) {
+                core.setFailed("Awaiting Hex approval. Approve the uploads, then rerun this merge workflow.");
+                return;
+              }
+              if (code !== 0) throw new Error(`Hex publication failed (exit ${code}). Check Hex before retrying.`);
               await exec.exec("trellis", ["tag", "create", "--push", "--github-release"]);
               await status("success");
               core.setOutput("complete", "true");

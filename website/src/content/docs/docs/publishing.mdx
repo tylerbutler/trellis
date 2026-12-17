@@ -8,15 +8,16 @@ import Callout from "../../../components/Callout.astro";
 Publishing a workspace means turning pending [changelog
 fragments](/docs/changelog/) into version bumps, recording what shipped as git
 tags, and pushing packages to Hex in dependency order with workspace path
-dependencies rewritten to Hex requirements. To retry publication, use the
-same approved release commit: `publish` skips versions already on Hex, and
-`tag create` reconciles existing tags and releases.
+dependencies rewritten to Hex requirements. When resuming a release, use the
+same approved commit. `publish` skips versions already on Hex, and `tag create`
+reconciles existing tags and releases. Check [unknown publish outcomes](#hex-publish-reports)
+before retrying an upload.
 
 ```txt wrap
 trellis release pr [--base <branch>] [--branch <branch>] [--pre <label|none>] [--set <pkg=version>] [--bump <pkg=level>] [--resume] [--auto-pre] [--skip-unchanged] [--prepare-command <command>] [--json | --github-output]
 trellis tag plan [--json] [--force=adopt]
 trellis tag create [--push] [--github-release] [--force=adopt]
-trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run]
+trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run] [--report <path>]
 trellis lockfile refresh [--package <pkg>]
 ```
 
@@ -508,8 +509,8 @@ Without
 [source bundling](#bundling-private-dependencies), it runs these steps per
 package, in dependency order:
 
-1. **Idempotency check.** One Hex API query; versions already published are
-   skipped.
+1. **Idempotency check.** Skip versions already on Hex. With `--report`,
+   also check for staged releases and docs before publishing.
 2. **Validation.** `gleam format --check`, `gleam build --warnings-as-errors`,
    and `gleam test`, run against the original manifest with path deps intact.
 3. **Path-dep rewrite.** Computed from the graph, never hand-listed: each
@@ -522,7 +523,9 @@ package, in dependency order:
 5. **Restore.** Trellis restores the original `gleam.toml` when publishing
    completes or returns an error.
 
-Every Hex-touching step runs under the configured `retry` backoff policy.
+By default, trellis retries the full `gleam publish --yes` command on failure.
+Use `--report` to [restrict retries](#hex-publish-reports) to writes known
+not to have taken effect.
 
 ```sh
 # Publish the package a pushed tag points at:
@@ -550,6 +553,80 @@ its dependent's refuses to publish, and
 lifecycle](/docs/configuration-reference/#release-lifecycle).
 
 </Callout>
+
+### Hex publish reports
+
+If Hex requires approval, use `--report` from the first run. Set
+`HEXPM_API_KEY` to a key that can publish and read staged uploads for the
+selected packages and their workspace dependencies. A dry run needs no key
+and does not check staging. Without `--report`, trellis checks only public
+versions and can retry a pending upload.
+
+```sh
+trellis publish --all-untagged --report publish-results.json
+```
+
+| Exit | What to do |
+| --- | --- |
+| `0` | Publication is complete, or the dry run succeeded. Only tag after a real publish. |
+| `1` | Approve the staged uploads on Hex. Rerun the same commit with the same key and a new report path. |
+| `3` | Check the errors and Hex before retrying. A failure or uncertain result takes precedence over pending approval. |
+
+For example, if Hex stages `lat_mid`, trellis leaves `lat_cli` blocked
+because it depends on `lat_mid`. Independent packages can still publish.
+Rerunning before approval leaves the stage untouched. After approval, trellis
+skips the public `lat_mid` and tries `lat_cli`, which may need its own approval.
+If only the docs for a public `lat_mid` are staged, `lat_cli` can publish now.
+
+Run only one publisher at a time. Hex can hide stages created with a different
+credential, and another publisher can change a stage between a check and an upload.
+
+Use a new file for each run, outside all package directories. Relative paths
+start at the workspace root. The parent directory must exist. Trellis reserves
+the file before publishing and writes the [JSON report](/docs/json-output/#the-payloads)
+when the command finishes, including on ordinary errors after selection.
+Read it even if the command exits nonzero.
+
+Check `trellis publish --help` for `--report` and require `schema` to be
+`trellis.publish/1`. Treat a missing, stale, malformed or incomplete report
+as unconfirmed. `packages` lists every selected package in dependency order,
+with its `package`, `version` and `outcome`:
+
+- `matched`: Gleam confirmed the package and docs uploads, and Hex lists
+  public docs. Trellis checks the downloaded tarball against Hex's SHA-256
+  and recomputes the inner checksum from its contents to match the one
+  Gleam logged for the upload. `sha256` is the digest of the **whole tarball**.
+- `skipped`: No publish call. This was a dry run or the version and docs
+  were already public, including after approval.
+- `staged`: Hex reports a pending `release` or `docs` upload in `kind`.
+  This can be an earlier upload. It is not a public match.
+- `blocked`: No publish call. `blocked_by` lists the workspace dependencies
+  that must publish first or whose results are uncertain.
+- `failed`: Preparation or validation failed, Hex rejected or expired a
+  stage, or trellis exhausted safe retries. Review the error before resubmitting.
+- `unknown`: Trellis could not confirm the result. Check the public release,
+  staged uploads and docs. For example, a lost response does not prove a write
+  failed, and a public release without docs or a visible docs stage needs
+  investigation. Do not automatically replay an uncertain upload.
+
+**A match does not prove authorship.** Another publisher could upload
+identical content or replace it later. The report does not identify the
+served docs or prove that this run created the release. Do not use it as
+an attestation of origin.
+
+Report mode uses the configured `publish.retry` limit and backoff. Trellis
+rechecks public and staged uploads before retrying a package after a transient failure to start
+Gleam or an explicit Hex rate-limit rejection. If Hex rate-limits only the
+docs upload, trellis can retry `gleam docs publish` from the same prepared
+package after verifying the public package is unchanged and has no public or staged docs.
+It checks the digest and docs again afterward. A timeout or a missing
+release permits read-only checks, not another upload.
+
+The report relies on version-specific Gleam output. Trellis accepts Gleam
+1.16.0, 1.17.0, 1.18.0, 1.18.1, 1.19.0, 1.19.1 and 1.19.2. It refuses
+other versions before calling `gleam publish`. Native checks and prompts
+still apply. If Gleam exits successfully without uploading, the outcome
+is `unknown`.
 
 ## Bundling private dependencies
 
