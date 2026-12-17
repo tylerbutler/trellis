@@ -1,0 +1,5 @@
+component: run
+kind: Fixed
+body: |-
+  **`trellis run` keeps streaming task output after invalid UTF-8.** Trellis displays `�` for invalid sequences on stdout or stderr. A task that keeps writing no longer fails because trellis closed the pipe early.
+time: 2026-12-17T13:49:41-08:00

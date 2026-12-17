@@ -5,13 +5,13 @@
 //!   3. path-dep rewrite computed from the graph, clearing the resolved
 //!      dependency tree the rewrite invalidates,
 //!   4. `gleam publish --yes` (confirmed-safe retries only with `--report`),
-//!   5. restore the original gleam.toml (the repo never shows rewritten
-//!      files, even on failure).
+//!   5. restore gleam.toml and the pre-validation state of manifest.toml.
 //!
 //! Packages with `publish.bundle` instead validate and publish a temporary
 //! combined package, leaving checkout manifests and sources untouched.
 
 mod report;
+mod restore;
 
 use crate::config::RetryConfig;
 use crate::hex::{HexClient, StageKind};
@@ -103,6 +103,9 @@ pub fn run(workspace: &Workspace, options: &PublishOptions) -> Result<bool> {
             .collect(),
     };
 
+    if !options.dry_run && targets.iter().any(|idx| !bundles.contains_key(idx)) {
+        restore::install_interrupt_handler()?;
+    }
     let file = options
         .report
         .as_ref()
@@ -276,7 +279,7 @@ fn publish_targets(
         }
     }
     if errors > 0 {
-        bail!("could not confirm publication of {errors} package(s); check the publish report");
+        bail!("errors for {errors} package(s); check the messages above and the publish report");
     }
     if !complete {
         eprintln!("Approve staged uploads on Hex, then rerun this commit with a new report path.");
@@ -346,18 +349,13 @@ fn prepare_and_publish(
         return Ok(());
     }
 
-    // 2. Validate against the *original* manifest (path deps intact).
+    // 2. Validation itself can create or update manifest.toml.
+    let guard = restore::RestoreGuard::save(&member.path)?;
     crate::status!("[{}] validating {version}", crate::term::package(name));
     validate(&member.path, name, retry)?;
 
-    // 3–5. Rewrite, publish, restore. The guard restores the
-    // original even when publishing fails or panics.
-    let guard = RestoreGuard {
-        path: manifest_path.clone(),
-        original,
-    };
-    std::fs::write(&manifest_path, &rewritten)
-        .with_context(|| format!("failed to write {}", manifest_path.display()))?;
+    // 3–5. Rewrite, publish, restore.
+    guard.rewrite(original, &rewritten)?;
     // Validation resolved `build/packages` while the rewritten deps were
     // still paths, and gleam cannot swap a local dependency for the Hex
     // release of the same name in place: it drops the local entry, then
@@ -380,34 +378,15 @@ fn prepare_and_publish(
                 rewrite.requirement
             );
         }
-        tools::download_deps(&member.path, name, retry)?;
+        tools::download_deps(&member.path, name, retry, restore::capture_stderr)?;
     }
-    let result = publish(&member.path);
-    drop(guard); // restore gleam.toml before deciding success
-    result
-}
-
-struct RestoreGuard {
-    path: PathBuf,
-    original: String,
-}
-
-impl Drop for RestoreGuard {
-    fn drop(&mut self) {
-        if let Err(err) = std::fs::write(&self.path, &self.original) {
-            // Failing to restore must be loud: the repo now shows a
-            // rewritten gleam.toml.
-            eprintln!(
-                "error: failed to restore {}: {err} — restore it from git before committing",
-                self.path.display()
-            );
-        }
-    }
+    publish(&member.path)?;
+    guard.restore()
 }
 
 fn validate(path: &Path, name: &str, retry: &RetryConfig) -> Result<()> {
     gleam_step_in(path, name, &["format", "--check"])?;
-    tools::download_deps(path, name, retry)?;
+    tools::download_deps(path, name, retry, restore::capture_stderr)?;
     gleam_step_in(path, name, &["build", "--warnings-as-errors"])?;
     gleam_step_in(path, name, &["test"])
 }
@@ -419,10 +398,8 @@ fn gleam_step_in(path: &Path, name: &str, args: &[&str]) -> Result<()> {
         crate::term::package(name),
         crate::term::dim(&format!("$ gleam {}", args.join(" ")))
     );
-    let status = Command::new(&gleam)
-        .args(args)
-        .current_dir(path)
-        .status()
+    let status = restore::spawn(Command::new(&gleam).args(args).current_dir(path))
+        .and_then(restore::wait)
         .with_context(|| format!("failed to run `{gleam}` — is gleam installed?"))?;
     if !status.success() {
         bail!("`gleam {}` failed for `{name}`", args.join(" "));

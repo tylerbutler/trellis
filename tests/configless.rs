@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{trellis, write};
+use common::{git, init_repo, trellis, write};
 use predicates::prelude::*;
 use std::path::Path;
 
@@ -170,6 +170,30 @@ fn unparseable_ancestor_manifest_blocks_the_configless_fallback() {
 }
 
 // ---- configured but members omitted (rung 2) ---------------------------
+
+#[test]
+fn nested_workspace_discovers_non_ascii_package_directories() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path();
+    let root = repo.join("workspace");
+    write(&root.join("gleam.toml"), "[tools.trellis]\n");
+    write(
+        &root.join("packages/東京/gleam.toml"),
+        "name = \"core\"\nversion = \"1.0.0\"\n",
+    );
+    init_repo(repo);
+    git(repo, &["config", "core.quotePath", "true"]);
+    write(
+        &root.join("packages/café/gleam.toml"),
+        "name = \"demo\"\nversion = \"1.0.0\"\n",
+    );
+
+    trellis(&root)
+        .arg("list")
+        .assert()
+        .success()
+        .stdout("core  hex\ndemo  hex\n");
+}
 
 #[test]
 fn table_without_members_auto_discovers_and_keeps_exclusions() {

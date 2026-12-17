@@ -572,8 +572,9 @@ against the Hex API (already-published versions are skipped), validation (`gleam
 `deps download`, `build --warnings-as-errors`, `test`), then a path-dep rewrite computed from
 the graph — each workspace path dep becomes the Hex requirement derived from
 that dep's current version (`minor`, `patch`, or `exact`, per `path_dep_requirement`) —
-followed by `gleam publish --yes`, and finally restoration of the original
-`gleam.toml`. Trellis retries Hex checks and transient dependency download
+followed by `gleam publish --yes`. Trellis undoes its `gleam.toml` rewrite and
+restores the pre-validation lockfile, or removes it if Gleam created it.
+Trellis retries Hex checks and transient dependency download
 failures under `publish.retry`. It runs builds and tests once and never
 retries an upload without `--report`.
 

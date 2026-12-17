@@ -16,7 +16,12 @@ pub fn refresh(workspace: &Workspace, package: Option<&str>) -> Result<bool> {
     let retry = &workspace.config.publish.retry;
     for idx in targets {
         let member = &workspace.members[idx];
-        tools::download_deps(&member.path, &member.name, retry)?;
+        tools::download_deps(
+            &member.path,
+            &member.name,
+            retry,
+            std::process::Command::output,
+        )?;
     }
     Ok(true)
 }

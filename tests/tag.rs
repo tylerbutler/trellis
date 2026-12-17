@@ -930,6 +930,35 @@ fn release_assets_stage_then_finalize_idempotently_at_the_qualified_revision() {
 }
 
 #[test]
+fn release_asset_without_digest_is_verified_by_downloading_its_contents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let (_remote, api) = package_release_repo(root, "release");
+    write(&root.join("asset.txt"), "asset contents");
+    trellis_github(root, &api)
+        .args(PACKAGE_DRAFT)
+        .args(["--asset", "asset.txt"])
+        .assert()
+        .success();
+
+    let file = root.join(".fake/release-lat_core-v1.2.0");
+    let mut release: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    release["assets"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("digest");
+    write(&file, &release.to_string());
+    trellis_github(root, &api)
+        .args(&PACKAGE_DRAFT[..5])
+        .arg("--finalize")
+        .assert()
+        .success();
+    let log = fs::read_to_string(root.join(".fake/github-log")).unwrap();
+    assert!(log.contains("GET /repos/example/repo/releases/assets/1\n"));
+}
+
+#[test]
 fn failed_asset_upload_cannot_finalize_an_incomplete_release_and_retry_recovers() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -1413,6 +1442,29 @@ fn github_release_token_falls_back_to_gh_auth_token() {
         .stdout(predicate::str::contains(
             "created GitHub release lat_core-v1.2.0",
         ));
+}
+
+#[test]
+fn github_release_rejects_invalid_github_origin_without_printing_the_url() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    init_repo(root);
+    let url = "https://fixture-user:fixture-value@example.org/owner/repo";
+    git(root, &["remote", "add", "origin", url]);
+
+    trellis(root)
+        .env_remove("TRELLIS_GITHUB_REPO")
+        .env("GITHUB_TOKEN", "test-token")
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .args(["tag", "create", "--github-release", "--dry-run"])
+        .assert()
+        .failure()
+        .stdout(predicate::str::contains("fixture-").not())
+        .stderr(predicate::str::contains("not a GitHub repository"))
+        .stderr(predicate::str::contains("TRELLIS_GITHUB_REPO"))
+        .stderr(predicate::str::contains("fixture-").not())
+        .stderr(predicate::str::contains("example.org").not());
 }
 
 #[test]

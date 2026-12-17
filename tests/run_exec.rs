@@ -338,6 +338,47 @@ fn exec_runs_command_in_each_selected_package() {
 }
 
 #[test]
+fn exec_drains_stdout_after_invalid_utf8() {
+    // Write more than a pipe can buffer so closing the reader early breaks the child.
+    let script = r"printf 'caf\351\r\n\n%262144s\ndone' x";
+    let output = trellis(&fixture("basic"))
+        .args(["exec", "lat_core", "--", "sh", "-c", script])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("lat_core ▏ caf\u{fffd}\nlat_core ▏ \n"));
+    assert!(stdout.contains("x\nlat_core ▏ done\n"));
+}
+
+#[test]
+fn run_drains_stderr_after_invalid_utf8_and_keeps_the_exit_code() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    copy_fixture_to(root);
+    let manifest = root.join("gleam.toml");
+    let config = std::fs::read_to_string(&manifest).unwrap();
+    write(
+        &manifest,
+        &config.replace("echo hello-from-task", "sh task.sh"),
+    );
+    write(
+        &root.join("packages/lat_core/task.sh"),
+        r"printf 'bad\377byte\n%262144s\nlast\n' x >&2; exit 7",
+    );
+    let output = trellis(root)
+        .args(["run", "hello", "lat_core", "--json"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let document: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(document["results"][0]["exit_code"], 7);
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("lat_core ▏ bad\u{fffd}byte\n"));
+    assert!(stderr.contains("x\nlat_core ▏ last\n"));
+}
+
+#[test]
 fn exec_serial_respects_dependency_order() {
     let output = trellis(&fixture("basic"))
         .args([

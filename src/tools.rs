@@ -6,7 +6,7 @@ use crate::config::RetryConfig;
 use anyhow::{Context, Result, bail};
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
 pub fn gleam_bin() -> String {
@@ -80,7 +80,12 @@ fn transient_download(stderr: &[u8]) -> bool {
         || text.contains("operation timed out")
 }
 
-pub fn download_deps(path: &Path, name: &str, retry: &RetryConfig) -> Result<()> {
+pub fn download_deps(
+    path: &Path,
+    name: &str,
+    retry: &RetryConfig,
+    run: impl Fn(&mut Command) -> std::io::Result<Output>,
+) -> Result<()> {
     let gleam = gleam_bin();
     with_retry_if(
         retry,
@@ -95,13 +100,13 @@ pub fn download_deps(path: &Path, name: &str, retry: &RetryConfig) -> Result<()>
                 crate::term::package(name),
                 crate::term::dim("$ gleam deps download")
             );
-            let output = Command::new(&gleam)
+            let output = run(Command::new(&gleam)
                 .args(["deps", "download"])
                 .current_dir(path)
                 .stdin(Stdio::inherit())
                 .stdout(Stdio::inherit())
-                .output()
-                .with_context(|| format!("failed to run `{gleam}` — is gleam installed?"))?;
+                .stderr(Stdio::piped()))
+            .with_context(|| format!("failed to run `{gleam}` — is gleam installed?"))?;
             std::io::stderr().write_all(&output.stderr)?;
             if !output.status.success() {
                 bail!(DownloadFailure {

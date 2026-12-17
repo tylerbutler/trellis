@@ -335,23 +335,23 @@ fn invoke(
     package: &mut PublishPackage<'_>,
 ) -> Result<(ExitStatus, Evidence)> {
     crate::status!("[{}] $ gleam {}", package.package, args.join(" "));
-    let mut child = Command::new(gleam)
+    let mut command = Command::new(gleam);
+    command
         .current_dir(path)
         .args(args)
         .env_remove("FORCE_COLOR")
         .env("GLEAM_LOG_NOCOLOUR", "1")
         .env("GLEAM_LOG", "gleam_cli::publish=info,gleam_core::hex=info")
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| match err.kind() {
-            ErrorKind::WouldBlock | ErrorKind::Interrupted => {
-                anyhow::Error::new(Retry::Rejected).context(err)
-            }
-            _ => err.into(),
-        })?;
+        .stderr(Stdio::piped());
+    let child = super::restore::spawn(&mut command).map_err(|err| match err.kind() {
+        ErrorKind::WouldBlock | ErrorKind::Interrupted => {
+            anyhow::Error::new(Retry::Rejected).context(err)
+        }
+        _ => err.into(),
+    })?;
     package.outcome = PublishOutcome::Unknown;
-    let evidence = Evidence::read(BufReader::new(child.stderr.take().expect("piped stderr")));
-    Ok((child.wait()?, evidence?))
+    let evidence = Evidence::read(BufReader::new(child.take_stderr().expect("piped stderr")));
+    Ok((super::restore::wait(child)?, evidence?))
 }
 
 // Only a failed spawn or an explicit Hex rate-limit rejection permits replay.

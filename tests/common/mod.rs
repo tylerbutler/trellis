@@ -280,8 +280,9 @@ fn handle(stream: &mut TcpStream, root: &Path) {
         .unwrap();
     writeln!(log, "{method} {target}\n{body}\n---").unwrap();
 
-    let (status, response) = release_api::route(&method, &path, &target, &buf[header_end..], root)
-        .unwrap_or_else(|| route(&method, &path, &target, &body, root));
+    let (status, response) =
+        release_api::route(&method, &path, &target, &headers, &buf[header_end..], root)
+            .unwrap_or_else(|| route(&method, &path, &target, &body, root));
     let _ = stream.write_all(
         format!(
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",

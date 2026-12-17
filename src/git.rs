@@ -14,22 +14,23 @@ pub fn changed_members(workspace: &Workspace, since: &str) -> Result<HashSet<usi
     let repo_root = repo_root(&workspace.root)
         .context("--since requires the workspace to be inside a git repository")?;
 
-    let mut files: Vec<String> = Vec::new();
-    let range = format!("{since}...HEAD");
-    files.extend(lines(&git_stdout(
+    let committed = diff_names(&repo_root, &format!("{since}...HEAD"))?;
+    let local = diff_names(&repo_root, "HEAD")?;
+    let untracked = git_stdout(
         &workspace.root,
-        &["diff", "--name-only", &range],
-    )?));
-    files.extend(lines(&git_stdout(
-        &workspace.root,
-        &["diff", "--name-only", "HEAD"],
-    )?));
-    files.extend(lines(&git_stdout(
-        &workspace.root,
-        &["ls-files", "--others", "--exclude-standard"],
-    )?));
-
-    Ok(members_owning(workspace, &repo_root, files))
+        &[
+            "ls-files",
+            "-z",
+            "--full-name",
+            "--others",
+            "--exclude-standard",
+        ],
+    )?;
+    Ok(members_owning(
+        workspace,
+        &repo_root,
+        &[committed, local, untracked],
+    ))
 }
 
 /// Indices of members owning any file changed between two committed refs
@@ -42,13 +43,13 @@ pub fn changed_members_between(
 ) -> Result<HashSet<usize>> {
     let repo_root = repo_root(&workspace.root)
         .context("changelog check requires the workspace to be inside a git repository")?;
-    let range = format!("{base}...{head}");
-    let files: Vec<String> = lines(&git_stdout(
-        &workspace.root,
-        &["diff", "--name-only", &range],
-    )?)
-    .collect();
-    Ok(members_owning(workspace, &repo_root, files))
+    let committed = diff_names(&repo_root, &format!("{base}...{head}"))?;
+    Ok(members_owning(workspace, &repo_root, &[committed]))
+}
+
+fn diff_names(repo_root: &Path, revision: &str) -> Result<String> {
+    // Run at the repository root so `diff.relative` cannot change the prefix.
+    git_stdout(repo_root, &["diff", "--name-only", "-z", revision, "--"])
 }
 
 /// Which of `candidates` (absolute paths under `dir`) the branch left exactly
@@ -138,28 +139,12 @@ pub fn unchanged_since_merge_base(
         .collect())
 }
 
-fn members_owning(
-    workspace: &Workspace,
-    repo_root: &Path,
-    files: impl IntoIterator<Item = String>,
-) -> HashSet<usize> {
-    let mut changed = HashSet::new();
-    for file in files {
-        // `diff` paths are relative to the repo root; `ls-files` paths are
-        // relative to the working directory we invoked git in (the workspace
-        // root). Absolute paths make both comparable to member paths.
-        let absolute = if Path::new(&file).is_absolute() {
-            PathBuf::from(&file)
-        } else if repo_root.join(&file).exists() || !workspace.root.join(&file).exists() {
-            repo_root.join(&file)
-        } else {
-            workspace.root.join(&file)
-        };
-        if let Some(idx) = owning_member(workspace, &absolute) {
-            changed.insert(idx);
-        }
-    }
-    changed
+fn members_owning(workspace: &Workspace, repo_root: &Path, listings: &[String]) -> HashSet<usize> {
+    listings
+        .iter()
+        .flat_map(|listing| listing.split_terminator('\0'))
+        .filter_map(|file| owning_member(workspace, &repo_root.join(file)))
+        .collect()
 }
 
 /// The member owning a file: the one whose directory is the longest prefix of
@@ -179,7 +164,7 @@ fn owning_member(workspace: &Workspace, file: &Path) -> Option<usize> {
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     git_stdout(dir, &["rev-parse", "--show-toplevel"])
         .ok()
-        .map(|out| PathBuf::from(out.trim()))
+        .map(|out| PathBuf::from(out.strip_suffix('\n').unwrap_or(&out)))
 }
 
 /// `path`'s components joined by `/` regardless of platform — the form git
@@ -207,6 +192,7 @@ pub fn ls_manifests(cwd: &Path, rel_path: &str) -> Result<Vec<String>> {
         cwd,
         &[
             "ls-files",
+            "-z",
             "--cached",
             "--others",
             "--exclude-standard",
@@ -214,8 +200,10 @@ pub fn ls_manifests(cwd: &Path, rel_path: &str) -> Result<Vec<String>> {
             &format!("*{file_name}"),
         ],
     )?;
-    Ok(lines(&text)
+    Ok(text
+        .split_terminator('\0')
         .filter(|path| manifest_dir(path, rel_path).is_some())
+        .map(str::to_owned)
         .collect())
 }
 
@@ -385,25 +373,23 @@ pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// [`git_stdout`] with `stdin` piped in, for the plumbing that reads its input
-/// that way rather than from argv.
-fn git_stdout_with_stdin(cwd: &Path, args: &[&str], stdin: &str) -> Result<String> {
-    use std::io::Write;
-    use std::process::Stdio;
+fn git_batch_input(input: &str) -> Result<std::fs::File> {
+    use std::io::{Seek, Write};
+    // A file avoids pipe deadlocks when both the batch input and output are large.
+    let mut stdin = tempfile::tempfile().context("cannot create Git batch input")?;
+    stdin
+        .write_all(input.as_bytes())
+        .context("cannot write Git batch input")?;
+    stdin.rewind().context("cannot rewind Git batch input")?;
+    Ok(stdin)
+}
 
-    let mut child = git_command(cwd, args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
+/// [`git_stdout`] for Git commands that read a batch from stdin.
+fn git_stdout_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String> {
+    let output = git_command(cwd, args)
+        .stdin(git_batch_input(input)?)
+        .output()
         .context("failed to run git")?;
-    child
-        .stdin
-        .take()
-        .context("git stdin was not piped")?
-        .write_all(stdin.as_bytes())
-        .context("failed to write to git")?;
-    let output = child.wait_with_output().context("failed to run git")?;
     if !output.status.success() {
         bail!(
             "git {} failed: {}",
@@ -679,15 +665,8 @@ fn local_git_stdout(cwd: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn local_git_stdout_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String> {
-    use std::io::{Seek, Write};
-    // A file avoids pipe deadlocks when both the batch input and output are large.
-    let mut stdin = tempfile::tempfile().context("cannot create Git batch input")?;
-    stdin
-        .write_all(input.as_bytes())
-        .context("cannot write Git batch input")?;
-    stdin.rewind().context("cannot rewind Git batch input")?;
     let output = local_git_command(cwd, args)
-        .stdin(stdin)
+        .stdin(git_batch_input(input)?)
         .output()
         .context("failed to run local git batch")?;
     local_git_text(output, args)
@@ -733,6 +712,20 @@ mod source_tests {
             .unwrap()
             .source(&root.join(path))
             .unwrap()
+    }
+
+    #[test]
+    fn hash_object_reports_git_errors_even_when_it_stops_reading_early() {
+        let dir = repository();
+        let input = "missing-fragment.toml\n".repeat(8192);
+        let error = git_stdout_with_stdin(dir.path(), &["hash-object", "--stdin-paths"], &input)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("git hash-object --stdin-paths failed:"),
+            "{error}"
+        );
+        assert!(error.contains("missing-fragment.toml"), "{error}");
     }
 
     #[test]
