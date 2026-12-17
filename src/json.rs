@@ -592,6 +592,9 @@ pub struct PublishPackage<'a> {
 #[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum PublishOutcome {
     Skipped,
+    Staged { kind: crate::hex::StageKind },
+    Blocked { blocked_by: Vec<String> },
+    Failed,
     Unknown,
     Matched { sha256: String },
 }

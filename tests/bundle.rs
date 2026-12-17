@@ -496,6 +496,7 @@ fn bundle_report_does_not_repeat_an_unconfirmed_publish() {
     workspace(root);
     let fake = fake_gleam(root, "publish");
     publish(root, &fake)
+        .env("HEXPM_API_KEY", "test-key")
         .args(["--report", "report.json"])
         .assert()
         .code(3);

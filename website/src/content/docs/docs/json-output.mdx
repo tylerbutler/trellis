@@ -84,8 +84,10 @@ Notes:
   for the equivalent `--github-output` keys.
 - `publish` writes to a new file, not stdout. Read it even on failure.
   Each selected package has `package`, `version` and `outcome` (`matched`,
-  `skipped` or `unknown`). Only `matched` includes `sha256`, the lowercase
-  hexadecimal digest of the public Hex tarball. See [Hex publish reports](/docs/publishing/#hex-publish-reports)
+  `skipped`, `staged`, `blocked`, `failed` or `unknown`). Only `matched`
+  includes `sha256`, the lowercase hexadecimal digest of the public Hex
+  tarball. `staged` includes `kind` (`release` or `docs`); `blocked` includes
+  `blocked_by`, an array of package names. See [Hex publish reports](/docs/publishing/#hex-publish-reports)
   for retry rules and what a match proves.
 - `run`/`exec` use the same `results[]` fields: `package`, `path`, `status`
   (`success` | `failed` | `skipped`), `duration_ms`. A failed entry also

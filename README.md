@@ -580,10 +580,12 @@ publish if the tag version doesn't match `gleam.toml`; `--all-untagged`
 publishes everything not yet on Hex, enabling a single publish run per release
 instead of one per tag.
 
-Use [`publish --report <path>`](https://trellis.tylerbutler.com/docs/publishing/#hex-publish-reports)
-to record `matched`, `skipped`, or `unknown` for each selected package. In
-this mode, trellis never retries a package upload that might have succeeded.
-A match verifies the public package contents, not who published them.
+For staged Hex uploads, set `HEXPM_API_KEY` and use
+[`publish --report <path>`](https://trellis.tylerbutler.com/docs/publishing/#hex-publish-reports).
+Trellis records each package's outcome and continues with independent packages.
+Exit `1` means approval is pending. Approve the uploads on Hex, then rerun the
+same commit with the same key and a new report path. On exit `3`, check the
+report and Hex before retrying.
 
 `lockfile refresh` scopes `gleam deps download` to one package, with retry.
 Refreshing the whole workspace at once is what gets a runner rate-limited by

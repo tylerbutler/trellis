@@ -2,7 +2,7 @@
 //! successful exit nor a version appearing on Hex identifies the uploaded bytes.
 
 use crate::config::RetryConfig;
-use crate::hex::HexClient;
+use crate::hex::{HexClient, Release, StageKind, StageStatus};
 use crate::json::{PublishOutcome, PublishPackage};
 use crate::tools;
 use anyhow::{Context, Result, bail, ensure};
@@ -14,6 +14,139 @@ const CHECKSUM: &str = "INFO Generated Hex package inner checksum checksum=";
 const PACKAGE_UPLOAD: &str = "INFO Publishing package, replace: false";
 const DOCS_UPLOAD: &str = "INFO publishing_documentation";
 const RATE_LIMIT: &str = "The rate limit for the Hex API has been exceeded";
+
+fn retry_read(err: &anyhow::Error) -> bool {
+    match err.downcast_ref::<ureq::Error>() {
+        // Verification can precede propagation of an accepted upload.
+        Some(ureq::Error::StatusCode(code)) => matches!(code, 404 | 408 | 429 | 500..=599),
+        Some(_) => true,
+        None => matches!(err.downcast_ref::<Retry>(), Some(Retry::PendingDocs)),
+    }
+}
+
+pub(super) fn pending_dependency(
+    hex: &HexClient,
+    member: &crate::workspace::Member,
+    retry: &RetryConfig,
+) -> Result<bool> {
+    let name = &member.name;
+    let version = member.version();
+    let stage = tools::with_retry_if(
+        retry,
+        &format!("check staged dependency {name} {version}"),
+        retry_read,
+        || hex.stage(name, version, StageKind::Release),
+    )?;
+    match stage.map(|stage| stage.status) {
+        Some(StageStatus::Staged) => Ok(true),
+        Some(StageStatus::Rejected | StageStatus::Expired) => {
+            bail!("Hex stage for dependency {name} {version} was rejected or expired")
+        }
+        _ => Ok(false),
+    }
+}
+
+enum Staging {
+    Clear,
+    Pending(StageKind),
+    Approved(Release),
+}
+
+// Hex attaches docs to a staged release. A separate docs stage belongs to
+// an already public release and does not prevent dependents from using it.
+fn staging(
+    hex: &HexClient,
+    package: &mut PublishPackage<'_>,
+    retry: &RetryConfig,
+) -> Result<Staging> {
+    let name = package.package;
+    let version = package.version;
+    let mut state = Staging::Clear;
+    for kind in [StageKind::Release, StageKind::Docs] {
+        let Some(stage) = tools::with_retry_if(
+            retry,
+            &format!("check staged uploads for {name} {version}"),
+            retry_read,
+            || hex.stage(name, version, kind),
+        )?
+        else {
+            continue;
+        };
+        match stage.status {
+            StageStatus::Staged => {
+                if kind == StageKind::Docs {
+                    tools::with_retry_if(
+                        retry,
+                        "check public release for staged docs",
+                        retry_read,
+                        || hex.release(name, version),
+                    )?;
+                }
+                return Ok(Staging::Pending(kind));
+            }
+            StageStatus::Approved => {
+                let public =
+                    tools::with_retry_if(retry, "check approved Hex upload", retry_read, || {
+                        hex.release(name, version)
+                    })?;
+                match kind {
+                    StageKind::Release => ensure!(
+                        stage.checksum == public.checksum,
+                        "approved and public Hex checksums differ"
+                    ),
+                    StageKind::Docs => {
+                        ensure!(public.has_docs, "approved docs are not public on Hex")
+                    }
+                }
+                state = Staging::Approved(public);
+            }
+            StageStatus::Rejected | StageStatus::Expired => {
+                package.outcome = PublishOutcome::Failed;
+                let reason = if matches!(stage.status, StageStatus::Expired) {
+                    "expired"
+                } else {
+                    "rejected"
+                };
+                bail!("Hex stage for {name} {version} was {reason}; review it before resubmitting");
+            }
+        }
+    }
+    Ok(state)
+}
+
+pub(super) fn preflight(
+    hex: &HexClient,
+    package: &mut PublishPackage<'_>,
+    retry: &RetryConfig,
+) -> Result<bool> {
+    let name = package.package;
+    let version = package.version;
+    package.outcome = PublishOutcome::Unknown;
+    let public = match staging(hex, package, retry)? {
+        Staging::Pending(kind) => {
+            package.outcome = PublishOutcome::Staged { kind };
+            return Ok(false);
+        }
+        Staging::Approved(public) => Some(public),
+        Staging::Clear => tools::with_retry_if(
+            retry,
+            &format!("check {name} {version}"),
+            retry_read,
+            || hex.find_release(name, version),
+        )?,
+    };
+    if let Some(public) = public {
+        ensure!(
+            public.has_docs,
+            "{name} {version} is public without docs; check Hex before resuming"
+        );
+        package.outcome = PublishOutcome::Skipped;
+        return Ok(false);
+    }
+    // Until the native upload starts, preparation errors are definite failures.
+    package.outcome = PublishOutcome::Failed;
+    Ok(true)
+}
 
 // The checksum trace and upload milestones are not a versioned Gleam API.
 fn check_version(gleam: &str, path: &Path) -> Result<()> {
@@ -55,10 +188,7 @@ pub(super) fn publish(
         tools::with_retry_if(
             retry,
             &format!("verify {name} {version} on Hex"),
-            |err| {
-                matches!(err.downcast_ref::<Retry>(), Some(Retry::PendingDocs))
-                    || err.is::<ureq::Error>()
-            },
+            retry_read,
             || {
                 let release = hex.verify_release(name, version, inner)?;
                 ensure!(!require_docs || release.has_docs, Retry::PendingDocs);
@@ -68,12 +198,16 @@ pub(super) fn publish(
     };
     let mut docs_only: Option<(String, String)> = None;
     let mut first = true;
-    let inner = tools::with_retry_if(
+    let result = tools::with_retry_if(
         retry,
         &format!("publish {name} {version}"),
         |err| matches!(err.downcast_ref::<Retry>(), Some(Retry::Rejected)),
         || {
             let args = if let Some((inner, outer)) = &docs_only {
+                if let Staging::Pending(kind) = staging(hex, package, retry)? {
+                    package.outcome = PublishOutcome::Staged { kind };
+                    return Ok(None);
+                }
                 let current = verify(inner, false)?;
                 ensure!(
                     !current.has_docs && &current.checksum == outer,
@@ -81,16 +215,29 @@ pub(super) fn publish(
                 );
                 ["docs", "publish"]
             } else {
-                if !first {
-                    ensure!(
-                        !hex.published_versions(name)?.iter().any(|v| v == version),
-                        "{name} {version} appeared on Hex before retry"
-                    );
+                if !preflight(hex, package, retry)? {
+                    if !first && matches!(package.outcome, PublishOutcome::Skipped) {
+                        package.outcome = PublishOutcome::Unknown;
+                        bail!("{name} {version} appeared on Hex before retry");
+                    }
+                    return Ok(None);
                 }
                 ["publish", "--yes"]
             };
             first = false;
             let (status, evidence) = invoke(&gleam, path, args, package)?;
+            if let Staging::Pending(kind) = staging(hex, package, retry)? {
+                if kind == StageKind::Docs {
+                    let inner = docs_only
+                        .as_ref()
+                        .map(|(inner, _)| inner)
+                        .or(evidence.inner.as_ref())
+                        .context("missing package checksum for staged docs")?;
+                    verify(inner, false)?;
+                }
+                package.outcome = PublishOutcome::Staged { kind };
+                return Ok(None);
+            }
             let target = format!("Publishing {name} v{version}");
             let events: Vec<_> = evidence.events.iter().map(String::as_str).collect();
             let rejected = status.code() == Some(1) && evidence.rejected;
@@ -108,7 +255,7 @@ pub(super) fn publish(
                             "Published documentation",
                         ]
                 {
-                    return Ok(inner.clone());
+                    return Ok(Some(inner.clone()));
                 }
                 if rejected && events == ["Publishing documentation", DOCS_UPLOAD] {
                     return Err(Retry::Rejected.into());
@@ -129,7 +276,7 @@ pub(super) fn publish(
                         "Published package and documentation",
                     ]
             {
-                return Ok(inner);
+                return Ok(Some(inner));
             }
             if rejected {
                 if events == [target.as_str(), PACKAGE_UPLOAD] {
@@ -159,7 +306,15 @@ pub(super) fn publish(
                 "Hex content matches but `gleam publish --yes` did not confirm both uploads ({status})"
             );
         },
-    )?;
+    );
+    if let Err(err) = &result
+        && matches!(err.downcast_ref::<Retry>(), Some(Retry::Rejected))
+    {
+        package.outcome = PublishOutcome::Failed;
+    }
+    let Some(inner) = result? else {
+        return Ok(());
+    };
     let release = verify(&inner, true)?;
     if let Some((_, outer)) = docs_only {
         ensure!(

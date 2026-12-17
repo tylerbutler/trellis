@@ -1,13 +1,39 @@
 //! Read-only Hex checks. Gleam owns all package and documentation uploads.
 
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::time::Duration;
 
 const MAX_TARBALL: u64 = 16 * 1024 * 1024;
+const HEX_API: &str = "https://hex.pm/api";
+
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageKind {
+    Release,
+    Docs,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageStatus {
+    Staged,
+    Approved,
+    Rejected,
+    Expired,
+}
+
+#[derive(Deserialize)]
+pub struct Stage {
+    name: String,
+    version: String,
+    kind: StageKind,
+    pub status: StageStatus,
+    pub checksum: String,
+}
 
 #[derive(Deserialize)]
 pub struct Release {
@@ -26,8 +52,7 @@ impl HexClient {
     /// defaulting to the real Hex API.
     pub fn from_env() -> Self {
         Self {
-            base: std::env::var("TRELLIS_HEX_API_URL")
-                .unwrap_or_else(|_| "https://hex.pm/api".to_string()),
+            base: std::env::var("TRELLIS_HEX_API_URL").unwrap_or_else(|_| HEX_API.to_string()),
         }
     }
 
@@ -61,19 +86,62 @@ impl HexClient {
         }
     }
 
-    pub fn verify_release(&self, name: &str, version: &str, inner: &str) -> Result<Release> {
-        let url = format!("{}/packages/{name}/releases/{version}", self.base);
-        let release: Release = ureq::get(&url)
-            .config()
-            .timeout_global(Some(Duration::from_secs(30)))
-            .build()
-            .call()?
-            .body_mut()
-            .read_json()?;
+    pub fn stage(&self, name: &str, version: &str, kind: StageKind) -> Result<Option<Stage>> {
+        let key = std::env::var("HEXPM_API_KEY").unwrap_or_default();
+        let key = key.trim();
         ensure!(
-            release.version == version && release.package_url.rsplit('/').next() == Some(name),
+            !key.is_empty(),
+            "publish --report needs HEXPM_API_KEY to check staged uploads"
+        );
+        // Do not send Gleam's publishing key to a redirected or arbitrary API.
+        let local = self
+            .base
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|s| s.strip_suffix("/api"))
+            .is_some_and(|port| port.parse::<u16>().is_ok());
+        ensure!(
+            self.base == HEX_API || local,
+            "cannot authenticate staged reads at this Hex API URL"
+        );
+        let suffix = match kind {
+            StageKind::Release => "staged",
+            StageKind::Docs => "docs/staged",
+        };
+        let url = format!("{}/packages/{name}/releases/{version}/{suffix}", self.base);
+        let Some(stage) = get_json::<Stage>(&url, Some(key))? else {
+            return Ok(None);
+        };
+        ensure!(
+            stage.name == name
+                && stage.version == version
+                && stage.kind == kind
+                && valid_checksum(&stage.checksum),
+            "invalid Hex staged upload for {name} {version}"
+        );
+        Ok(Some(stage))
+    }
+
+    pub fn find_release(&self, name: &str, version: &str) -> Result<Option<Release>> {
+        let url = format!("{}/packages/{name}/releases/{version}", self.base);
+        let Some(release) = get_json::<Release>(&url, None)? else {
+            return Ok(None);
+        };
+        ensure!(
+            release.version == version
+                && release.package_url.rsplit('/').next() == Some(name)
+                && valid_checksum(&release.checksum),
             "Hex returned a different release for {name} {version}"
         );
+        Ok(Some(release))
+    }
+
+    pub fn release(&self, name: &str, version: &str) -> Result<Release> {
+        self.find_release(name, version)?
+            .ok_or_else(|| ureq::Error::StatusCode(404).into())
+    }
+
+    pub fn verify_release(&self, name: &str, version: &str, inner: &str) -> Result<Release> {
+        let release = self.release(name, version)?;
         let repo = std::env::var("TRELLIS_HEX_REPO_URL")
             .unwrap_or_else(|_| "https://repo.hex.pm".to_string());
         let bytes = ureq::get(format!("{repo}/tarballs/{name}-{version}.tar"))
@@ -92,6 +160,40 @@ impl HexClient {
         verify_inner(&bytes, inner)?;
         Ok(release)
     }
+}
+
+fn get_json<T: serde::de::DeserializeOwned>(url: &str, key: Option<&str>) -> Result<Option<T>> {
+    let mut request = ureq::get(url)
+        .header("accept", "application/json")
+        .header("user-agent", concat!("trellis/", env!("CARGO_PKG_VERSION")));
+    if let Some(key) = key {
+        let mut value = ureq::http::HeaderValue::from_str(key).context("invalid HEXPM_API_KEY")?;
+        value.set_sensitive(true);
+        request = request.header("authorization", value);
+    }
+    let response = request
+        .config()
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .call();
+    let mut response = match response {
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        other => other.with_context(|| format!("cannot check {url}"))?,
+    };
+    ensure!(
+        response.status() == 200,
+        "unexpected response checking {url}"
+    );
+    response
+        .body_mut()
+        .read_json()
+        .map(Some)
+        .with_context(|| format!("invalid JSON from {url}"))
+}
+
+fn valid_checksum(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn hex_digest(hash: Sha256) -> String {

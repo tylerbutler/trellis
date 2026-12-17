@@ -40,7 +40,7 @@ Show packages, dependency rewrites, and source bundles without publishing
 Suppress normal\-path output; JSON/report payloads and errors still print
 .TP
 \fB\-\-report\fR \fI<PATH>\fR
-Write per\-package Hex outcomes to a new JSON file outside package directories (relative to the workspace root)
+Write Hex outcomes to a new JSON file outside package directories (relative to the workspace root). Requires HEXPM_API_KEY unless dry\-running. Exit 1 for pending approval
 .TP
 \fB\-v\fR, \fB\-\-verbose\fR
 Trace every command trellis shells out to, on stderr

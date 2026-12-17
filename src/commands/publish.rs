@@ -14,13 +14,13 @@
 
 mod report;
 
-use crate::hex::HexClient;
+use crate::hex::{HexClient, StageKind};
 use crate::json::{PublishDocument, PublishOutcome, PublishPackage};
 use crate::rewrite;
 use crate::tools;
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -176,148 +176,230 @@ fn publish_targets(
         .map(|member| (member.name.clone(), member.version().to_string()))
         .collect();
 
+    let mut unavailable = BTreeSet::new();
+    let mut complete = true;
+    let mut errors = 0;
     for (&idx, package) in targets.iter().zip(packages) {
-        let member = &workspace.members[idx];
         let name = package.package;
         let version = package.version;
-
-        // 1. Idempotency: skip what's already on Hex.
-        let published = tools::with_retry(retry, &format!("Hex API check for {name}"), || {
-            hex.published_versions(name)
-        })?;
-        if published.iter().any(|v| v == version) {
-            crate::status!(
-                "[{}] {}",
-                crate::term::package(name),
-                crate::term::dim(&format!("{version} is already on Hex; skipping"))
-            );
-            continue;
-        }
-
-        let mut publish = |path: &Path| {
-            if options.report.is_some() {
-                report::publish(path, package, &hex, retry)
-                    .with_context(|| format!("cannot confirm publication of {name} {version}"))
-            } else {
-                tools::with_retry(retry, &format!("gleam publish for {name}"), || {
-                    gleam_step_in(path, name, &["publish", "--yes"])
-                })
-            }
-        };
-        let success = if options.report.is_some() {
-            "matched"
-        } else {
-            "published"
-        };
-        if let Some(bundled) = bundles.get(&idx) {
-            let prepared = crate::bundle::prepare(workspace, idx, bundled)
-                .with_context(|| format!("cannot prepare bundle for `{name}`"))?;
-            for package in &prepared.packages {
-                crate::status!("[{name}] bundle {package}");
-            }
-            for (dependency, requirement) in &prepared.requirements {
-                crate::status!("[{name}] {dependency} -> \"{requirement}\"");
-            }
-            if options.dry_run {
-                crate::status!("[{name}] would publish {version}");
-                continue;
-            }
-            let staged = prepared.stage()?;
-            gleam_step_in(&staged.path, name, &["format", "--check"])?;
-            for args in [&["build", "--warnings-as-errors"][..], &["test"][..]] {
-                tools::with_retry(retry, &format!("gleam {} for {name}", args[0]), || {
-                    gleam_step_in(&staged.path, name, args)
-                })?;
-            }
-            publish(&staged.path)?;
-            crate::status!("[{name}] {success} {version}");
-            continue;
-        }
-
-        // Compute the rewrite up front — for --dry-run reporting, and so a
-        // package that could never publish (path dep on a non-hex member)
-        // fails before validation wastes time.
-        let manifest_path = member.path.join("gleam.toml");
-        let original = std::fs::read_to_string(&manifest_path)
-            .with_context(|| format!("failed to read {}", manifest_path.display()))?;
-        let (rewritten, rewrites) = rewrite::rewrite_path_deps(
-            &original,
-            &hex_versions,
-            workspace.config.publish.path_dep_requirement,
-        )
-        .with_context(|| format!("cannot prepare `{name}` for publishing"))?;
-
-        if options.dry_run {
-            crate::status!(
-                "[{}] {}",
-                crate::term::package(name),
-                crate::term::dim(&format!("would publish {version}"))
-            );
-            for rewrite in &rewrites {
+        let bundled = bundles.get(&idx).map(Vec::as_slice);
+        let reporting = options.report.is_some() && !options.dry_run;
+        if !reporting {
+            let published = tools::with_retry(retry, &format!("Hex API check for {name}"), || {
+                hex.published_versions(name)
+            })?;
+            if published.iter().any(|v| v == version) {
                 crate::status!(
                     "[{}] {}",
                     crate::term::package(name),
-                    crate::term::dim(&format!(
-                        "  {} -> \"{}\"",
-                        rewrite.name, rewrite.requirement
-                    ))
+                    crate::term::dim(&format!("{version} is already on Hex; skipping"))
+                );
+                continue;
+            }
+            prepare_and_publish(
+                workspace,
+                idx,
+                bundled,
+                &hex_versions,
+                options.dry_run,
+                |path| {
+                    tools::with_retry(retry, &format!("gleam publish for {name}"), || {
+                        gleam_step_in(path, name, &["publish", "--yes"])
+                    })
+                },
+            )?;
+            if !options.dry_run {
+                crate::status!(
+                    "[{}] {} {version}",
+                    crate::term::package(name),
+                    crate::term::ok("published")
                 );
             }
             continue;
         }
-
-        // 2. Validate against the *original* manifest (path deps intact).
-        crate::status!("[{}] validating {version}", crate::term::package(name));
-        gleam_step(workspace, idx, &["format", "--check"])?;
-        // Build and test resolve deps, which touches Hex — retry those.
-        tools::with_retry(retry, &format!("gleam build for {name}"), || {
-            gleam_step(workspace, idx, &["build", "--warnings-as-errors"])
-        })?;
-        tools::with_retry(retry, &format!("gleam test for {name}"), || {
-            gleam_step(workspace, idx, &["test"])
-        })?;
-
-        // 3–5. Rewrite, publish with retry, restore. The guard restores the
-        // original even when publishing fails or panics.
-        let guard = RestoreGuard {
-            path: manifest_path.clone(),
-            original,
-        };
-        std::fs::write(&manifest_path, &rewritten)
-            .with_context(|| format!("failed to write {}", manifest_path.display()))?;
-        // Validation resolved `build/packages` while the rewritten deps were
-        // still paths, and gleam cannot swap a local dependency for the Hex
-        // release of the same name in place: it drops the local entry, then
-        // reads the gleam.toml it just removed and fails with a file-IO error.
-        // Clearing the resolved tree makes the next resolve start from the
-        // rewritten manifest; `build/dev` — the compiled half, and the
-        // expensive one — is untouched.
-        if !rewrites.is_empty() {
-            let resolved = member.path.join("build").join("packages");
-            if resolved.exists() {
-                std::fs::remove_dir_all(&resolved).with_context(|| {
-                    format!("failed to clear resolved deps at {}", resolved.display())
-                })?;
+        let result = (|| -> Result<()> {
+            if !report::preflight(&hex, package, retry)? {
+                return Ok(());
+            }
+            let deps = workspace.deps_of(idx).iter().chain(
+                bundled
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|&i| workspace.runtime_deps_of(i)),
+            );
+            let mut blocked_by = BTreeSet::new();
+            for &dep in deps {
+                let member = &workspace.members[dep];
+                if !member.publishes_to_hex() {
+                    continue;
+                }
+                // A package/tag selector doesn't visit its dependencies first.
+                let pending = !matches!(options.selector, Selector::AllUntagged)
+                    && report::pending_dependency(&hex, member, retry)?;
+                if pending || unavailable.contains(&dep) {
+                    blocked_by.insert(member.name.clone());
+                }
+            }
+            if !blocked_by.is_empty() {
+                package.outcome = PublishOutcome::Blocked {
+                    blocked_by: blocked_by.into_iter().collect(),
+                };
+                return Ok(());
+            }
+            prepare_and_publish(workspace, idx, bundled, &hex_versions, false, |path| {
+                report::publish(path, package, &hex, retry)
+            })
+        })();
+        if let Err(err) = result {
+            eprintln!("error: [{name}] {version}: {err:#}");
+            errors += 1;
+        }
+        match &package.outcome {
+            PublishOutcome::Skipped => {
+                crate::status!("[{name}] {version} is already on Hex; skipping")
+            }
+            PublishOutcome::Matched { .. } => crate::status!("[{name}] matched {version}"),
+            PublishOutcome::Staged { kind } => {
+                complete = false;
+                let what = if *kind == StageKind::Release {
+                    unavailable.insert(idx);
+                    "release"
+                } else {
+                    "docs"
+                };
+                crate::status!("[{name}] {version} {what} awaiting approval on Hex");
+            }
+            PublishOutcome::Blocked { blocked_by } => {
+                complete = false;
+                unavailable.insert(idx);
+                crate::status!("[{name}] {version} blocked by {}", blocked_by.join(", "));
+            }
+            PublishOutcome::Failed | PublishOutcome::Unknown => {
+                unavailable.insert(idx);
             }
         }
+    }
+    if errors > 0 {
+        bail!("could not confirm publication of {errors} package(s); check the publish report");
+    }
+    if !complete {
+        eprintln!("Approve staged uploads on Hex, then rerun this commit with a new report path.");
+    }
+    Ok(complete)
+}
+
+fn prepare_and_publish(
+    workspace: &Workspace,
+    idx: usize,
+    bundled: Option<&[usize]>,
+    hex_versions: &BTreeMap<String, String>,
+    dry_run: bool,
+    publish: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let member = &workspace.members[idx];
+    let name = &member.name;
+    let version = member.version();
+    let retry = &workspace.config.publish.retry;
+    if let Some(bundled) = bundled {
+        let prepared = crate::bundle::prepare(workspace, idx, bundled)
+            .with_context(|| format!("cannot prepare bundle for `{name}`"))?;
+        for package in &prepared.packages {
+            crate::status!("[{name}] bundle {package}");
+        }
+        for (dependency, requirement) in &prepared.requirements {
+            crate::status!("[{name}] {dependency} -> \"{requirement}\"");
+        }
+        if dry_run {
+            crate::status!("[{name}] would publish {version}");
+            return Ok(());
+        }
+        let staged = prepared.stage()?;
+        gleam_step_in(&staged.path, name, &["format", "--check"])?;
+        for args in [&["build", "--warnings-as-errors"][..], &["test"][..]] {
+            tools::with_retry(retry, &format!("gleam {} for {name}", args[0]), || {
+                gleam_step_in(&staged.path, name, args)
+            })?;
+        }
+        return publish(&staged.path);
+    }
+
+    // Compute the rewrite up front — for --dry-run reporting, and so a
+    // package that could never publish (path dep on a non-hex member)
+    // fails before validation wastes time.
+    let manifest_path = member.path.join("gleam.toml");
+    let original = std::fs::read_to_string(&manifest_path)
+        .with_context(|| format!("failed to read {}", manifest_path.display()))?;
+    let (rewritten, rewrites) = rewrite::rewrite_path_deps(
+        &original,
+        hex_versions,
+        workspace.config.publish.path_dep_requirement,
+    )
+    .with_context(|| format!("cannot prepare `{name}` for publishing"))?;
+
+    if dry_run {
+        crate::status!(
+            "[{}] {}",
+            crate::term::package(name),
+            crate::term::dim(&format!("would publish {version}"))
+        );
         for rewrite in &rewrites {
             crate::status!(
-                "[{}] rewrote {} -> \"{}\"",
+                "[{}] {}",
                 crate::term::package(name),
-                rewrite.name,
-                rewrite.requirement
+                crate::term::dim(&format!(
+                    "  {} -> \"{}\"",
+                    rewrite.name, rewrite.requirement
+                ))
             );
         }
-        let result = publish(&member.path);
-        drop(guard); // restore gleam.toml before deciding success
-        result?;
+        return Ok(());
+    }
+
+    // 2. Validate against the *original* manifest (path deps intact).
+    crate::status!("[{}] validating {version}", crate::term::package(name));
+    gleam_step(workspace, idx, &["format", "--check"])?;
+    // Build and test resolve deps, which touches Hex — retry those.
+    tools::with_retry(retry, &format!("gleam build for {name}"), || {
+        gleam_step(workspace, idx, &["build", "--warnings-as-errors"])
+    })?;
+    tools::with_retry(retry, &format!("gleam test for {name}"), || {
+        gleam_step(workspace, idx, &["test"])
+    })?;
+
+    // 3–5. Rewrite, publish with retry, restore. The guard restores the
+    // original even when publishing fails or panics.
+    let guard = RestoreGuard {
+        path: manifest_path.clone(),
+        original,
+    };
+    std::fs::write(&manifest_path, &rewritten)
+        .with_context(|| format!("failed to write {}", manifest_path.display()))?;
+    // Validation resolved `build/packages` while the rewritten deps were
+    // still paths, and gleam cannot swap a local dependency for the Hex
+    // release of the same name in place: it drops the local entry, then
+    // reads the gleam.toml it just removed and fails with a file-IO error.
+    // Clearing the resolved tree makes the next resolve start from the
+    // rewritten manifest; `build/dev` — the compiled half, and the
+    // expensive one — is untouched.
+    if !rewrites.is_empty() {
+        let resolved = member.path.join("build").join("packages");
+        if resolved.exists() {
+            std::fs::remove_dir_all(&resolved).with_context(|| {
+                format!("failed to clear resolved deps at {}", resolved.display())
+            })?;
+        }
+    }
+    for rewrite in &rewrites {
         crate::status!(
-            "[{}] {} {version}",
+            "[{}] rewrote {} -> \"{}\"",
             crate::term::package(name),
-            crate::term::ok(success)
+            rewrite.name,
+            rewrite.requirement
         );
     }
-    Ok(true)
+    let result = publish(&member.path);
+    drop(guard); // restore gleam.toml before deciding success
+    result
 }
 
 struct RestoreGuard {

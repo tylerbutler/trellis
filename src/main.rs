@@ -239,7 +239,7 @@ enum Command {
         /// Show packages, dependency rewrites, and source bundles without publishing
         #[arg(long)]
         dry_run: bool,
-        /// Write per-package Hex outcomes to a new JSON file outside package directories (relative to the workspace root)
+        /// Write Hex outcomes to a new JSON file outside package directories (relative to the workspace root). Requires HEXPM_API_KEY unless dry-running. Exit 1 for pending approval
         #[arg(long, value_name = "PATH")]
         report: Option<PathBuf>,
     },
