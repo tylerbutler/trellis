@@ -1,0 +1,138 @@
+[acme]
+schema_version = 0
+repository = "tylerbutler/trellis"
+profile = "cli"
+languages = ["rust"]
+autonomy = "L3"
+solo = true
+
+[acme.toolchain.acme]
+bootstrap = false
+target_version = "0.8.0"
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+gate = "required-status-check"
+required_checks = ["test"]
+commands = []
+step_names = []
+provides = ["ci"]
+
+[acme.modules.merge]
+enabled = true
+implementation = "human"
+gate = "required-ci-and-resolved-threads"
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
+auto_merge = false
+needs = ["ci"]
+provides = ["merged-pr"]
+
+[acme.github.repository]
+allow_auto_merge = false
+has_wiki = false
+has_projects = true
+delete_branch_on_merge = true
+allow_merge_commit = false
+allow_squash_merge = true
+allow_rebase_merge = false
+
+# Proposed policy only. The test job runs in ci.yml but is not required on main.
+[acme.github.ruleset]
+required_status_checks = [{ context = "test", integration_id = 15368 }]
+
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+
+[acme.modules.release_intent.changie]
+version_files = ["Cargo.toml:package.version"]
+pr_title_template = "chore(release): {version}"
+missing_entry_hint = "Run changie new and select the affected subcommand. See AGENTS.md for component names."
+# Keep the existing lockfile command without pinning the project's Rust channel.
+update_cargo_lock = false
+prepare_command = "cargo generate-lockfile"
+
+[acme.modules.release]
+enabled = false
+
+# Acme requires agent settings even when all agent workflows are disabled.
+[acme.toolchain.gh_aw]
+version = "v1.4.8"
+
+[acme.budget]
+enforce_monthly = false
+enforce_ai_credits = true
+max_ai_credits_per_run = 0
+reason = "No agent workflows are enabled."
+
+[acme.engines.intake]
+engine = "copilot"
+token_secret = "GH_PAT"
+
+[acme.engines.build_cloud]
+engine = "copilot"
+model = "gpt-6.1-sol"
+token_secret = "GH_PAT"
+
+[acme.engines.review]
+engine = "copilot"
+enabled = false
+model_policy = "different-from-builder"
+
+[acme.modules.intake]
+enabled = false
+gate = "issue-form"
+staged = true
+workflow_enabled = false
+roles = ["admin"]
+needs = ["labels", "issue-forms"]
+provides = ["triaged-issue"]
+
+[acme.modules.spec]
+enabled = false
+implementation = "human"
+gate = "owner-ready-for-agent"
+needs = ["triaged-issue"]
+provides = ["approved-spec"]
+
+[acme.modules.build_cloud]
+enabled = false
+gate = "owner-ready-for-agent"
+staged = true
+workflow_enabled = false
+assignment_enabled = false
+token_secret = "GH_PAT"
+token_configured = false
+token_verified = false
+max_repositories = 1
+max_pull_requests = 1
+target_minutes = 59
+needs = ["approved-spec", "ci"]
+provides = ["draft-pr"]
+
+[acme.modules.review]
+enabled = false
+
+[acme.modules.holdout]
+enabled = false
+
+[acme.modules.build_local]
+enabled = false
+
+[acme.modules.ops]
+enabled = false
+
+[acme.risk]
+default = "human-merge"
+auto_merge = []
+human_merge = [".github/**", "factory/**"]
+never_agent = ["**/.env", "**/.env.*", "secrets/**", "credentials/**"]
+path_gate_enforced = false
+
+[acme.bootstrap]
+milestone = "M0"
+golden_source = "hand-built"
+live_loop_verified = false
+deferred = []

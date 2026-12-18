@@ -1012,7 +1012,7 @@ end-to-end suite runs against a fixture workspace with a mocked Hex API.
    **Status: implemented** (trellis was built in its own repo from the start,
    so extraction reduces to distribution). The publishing pipeline mirrors
    tylerbutler/repoverlay's: changie fragments (`.changes/unreleased/`) →
-   `changie-release.yml` opens a release PR bumping `Cargo.toml` +
+   `release-intent.yml` opens a release PR bumping `Cargo.toml` +
    `CHANGELOG.md` + `Cargo.lock` on every push to main → merging it triggers
    `release-plz.yml`, which creates the `v{version}` tag and publishes the
    crate to crates.io as `trellis-gleam` (the `trellis` name itself is taken
