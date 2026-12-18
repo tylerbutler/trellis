@@ -1,0 +1,103 @@
+name: Release intent
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # ratchet:actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Write isolated Python config
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' 'python 3.11.13' > "$RUNNER_TEMP/.tool-versions"
+      - name: Provision isolated Python TOML parser
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+        env:
+          MISE_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
+          MISE_GLOBAL_CONFIG_FILE: ${{ runner.temp }}/.tool-versions
+          MISE_CEILING_PATHS: ${{ runner.temp }}
+          MISE_IGNORED_CONFIG_PATHS: ${{ github.workspace }}
+        with:
+          working_directory: ${{ runner.temp }}
+          experimental: false
+      - name: Validate trusted mise config and Changie pin
+        id: trusted-version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f .mise.toml && ! -L .mise.toml && ! -e mise.toml && ! -L mise.toml ]]; then
+            config=".mise.toml"
+          elif [[ -f mise.toml && ! -L mise.toml && ! -e .mise.toml && ! -L .mise.toml ]]; then
+            config="mise.toml"
+          else
+            echo "Expected exactly one regular root mise config." >&2
+            exit 1
+          fi
+          cp -- "$config" "$RUNNER_TEMP/acme-trusted-mise.toml"
+          {
+            printf 'MISE_CONFIG_FILE=%s\n' "$RUNNER_TEMP/acme-trusted-mise.toml"
+            printf 'MISE_GLOBAL_CONFIG_FILE=%s\n' "$RUNNER_TEMP/acme-trusted-mise.toml"
+            printf 'MISE_IGNORED_CONFIG_PATHS=%s\n' "$GITHUB_WORKSPACE"
+          } >> "$GITHUB_ENV"
+          python_bin="$(MISE_CONFIG_FILE="$RUNNER_TEMP/.tool-versions" MISE_GLOBAL_CONFIG_FILE="$RUNNER_TEMP/.tool-versions" MISE_CEILING_PATHS="$RUNNER_TEMP" MISE_IGNORED_CONFIG_PATHS="$GITHUB_WORKSPACE" mise -C "$RUNNER_TEMP" which python3)"
+          case "$python_bin" in *$'\n'*) echo "Python path contains a newline." >&2; exit 1 ;; esac
+          [[ "$python_bin" = /* && -x "$python_bin" ]]
+          version="$("$python_bin" - "$RUNNER_TEMP/acme-trusted-mise.toml" <<'PY'
+          import re, sys, tomllib
+          with open(sys.argv[1], "rb") as config_file:
+              document = tomllib.load(config_file)
+          tool = document.get("tools", {}).get("changie")
+          version = tool if isinstance(tool, str) else tool.get("version") if isinstance(tool, dict) else None
+          if not isinstance(version, str) or not re.fullmatch(r"v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?", version):
+              raise SystemExit("Trusted mise config must define one exact Changie version.")
+          print(version)
+          PY
+          )"
+          action_version="v${version#v}"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+          printf 'action-version=%s\n' "$action_version" >> "$GITHUB_OUTPUT"
+      - name: Set up project tools
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # ratchet:jdx/mise-action@v5
+      - name: Verify installed Changie pin
+        shell: bash
+        env:
+          EXPECTED_VERSION: ${{ steps.trusted-version.outputs.version }}
+        run: |
+          set -euo pipefail
+          actual="$(mise ls --current --json changie | jq -er 'if type == "array" and length == 1 then .[0].requested_version else error("expected one Changie version") end')"
+          [[ "$actual" == "$EXPECTED_VERSION" ]]
+      - name: Create scoped release App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # ratchet:actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Prepare release pull request
+        uses: tylerbutler/actions/changie-release@b4980d28d8c7ad0044fc2d3fdff208cb5aa2a112 # ratchet:tylerbutler/actions/changie-release@main
+        with:
+          version: auto
+          changie-version: ${{ steps.trusted-version.outputs.action-version }}
+          version-files: |
+            Cargo.toml:package.version
+          pr-title-template: "chore(release): {version}"
+          base: main
+          branch-template: release/next
+          labels: ''
+          token: ${{ steps.app-token.outputs.token }}
+          post-batch-command: cargo generate-lockfile

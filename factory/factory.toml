@@ -42,11 +42,8 @@ allow_rebase_merge = false
 [acme.github.ruleset]
 required_status_checks = [{ context = "test", integration_id = 15368 }]
 
-# Acme 0.8.0 only supports automatic versions. Keep the explicit SemVer
-# input in changie-release.yml. Replace that workflow and pr.yml together
-# before enabling this module so only one workflow writes release/next.
 [acme.modules.release_intent]
-enabled = false
+enabled = true
 implementation = "changie"
 
 [acme.modules.release_intent.changie]

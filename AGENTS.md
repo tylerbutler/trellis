@@ -152,7 +152,8 @@ looking is a wire-format break accepted without looking.
 `website/src/content/docs/docs/reference.md` and `assets/man/` are generated.
 Edit the clap definitions, then run `just docs`.
 
-Acme generates `.github/rulesets/main.json` from `factory/factory.toml`.
+Acme generates `.github/rulesets/main.json` and the `changelog-check.yml`
+and `release-intent.yml` workflows from `factory/factory.toml`.
 Use the Acme version in `acme.toolchain.acme.target_version`. Run `acme sync`
 after config changes and `acme sync --check` to check for drift. Neither
 command applies the ruleset to GitHub.
@@ -165,9 +166,10 @@ the same pipeline as [repoverlay](https://github.com/tylerbutler/repoverlay):
 1. Every user-facing product change lands with a changie fragment (`changie new`);
    documentation, tests, and infrastructure alone do not need one. Fragments
    accumulate in `.changes/unreleased/`.
-2. On each push to `main`, `changie-release.yml` batches the fragments into a
+2. On each push to `main`, `release-intent.yml` batches the fragments into a
    release PR that bumps `Cargo.toml`, regenerates `Cargo.lock`, and updates
-   `CHANGELOG.md`.
+   `CHANGELOG.md`. Changie selects the version from the fragment kinds, even
+   on manual runs.
 3. Merging the release PR triggers `release-plz.yml`, which creates the
    `v{version}` tag and publishes the crate to crates.io as `trellis-gleam`
    (the `trellis` name itself is taken by an unrelated project — the `[[bin]]`
