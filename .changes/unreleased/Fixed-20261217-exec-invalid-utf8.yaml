@@ -1,5 +1,0 @@
-component: exec
-kind: Fixed
-body: |-
-  **`trellis exec` no longer drops output after invalid UTF-8.** Trellis displays `�` for invalid sequences and keeps reading both stdout and stderr. If the command fails, `--json` reports its exit code.
-time: 2026-12-17T13:49:41-08:00

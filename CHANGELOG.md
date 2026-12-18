@@ -5,6 +5,67 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v1.9.1 - 2026-12-18
+
+
+### trellis
+
+#### Fixed
+
+- **Trellis discovers packages in directories with non-ASCII names.** `list`, `run`, `exec`, and `ci matrix` also select the package with `--since` when the only change is a file such as `src/café.gleam`. In nested workspaces, an untracked file counts even if the same path exists at the repository root.
+
+  `--since` also works when the repository contains a file named `HEAD` or its directory name ends in a space.
+
+### run
+
+#### Fixed
+
+- **`trellis run` keeps streaming task output after invalid UTF-8.** Trellis displays `�` for invalid sequences on stdout or stderr. A task that keeps writing no longer fails because trellis closed the pipe early.
+
+### exec
+
+#### Fixed
+
+- **`trellis exec` no longer drops output after invalid UTF-8.** Trellis displays `�` for invalid sequences and keeps reading both stdout and stderr. If the command fails, `--json` reports its exit code.
+
+### changelog
+
+#### Fixed
+
+- **`changelog check` reports missing fragments for changes to paths with non-ASCII characters.** Previously, a change to `src/café.gleam` alone could pass the check without a fragment.
+
+- **`trellis changelog check` no longer hangs when hashing thousands of unreleased fragments.** If Git cannot read a fragment, the check reports Git's error instead of a generic write failure.
+
+### release
+
+#### Security
+
+- **`release pr` no longer prints the `origin` URL when it cannot identify the repository.** This keeps embedded tokens out of that error message. Trellis accepts GitHub HTTP and HTTPS URLs with a username or token and `ssh://` URLs with a port.
+
+### tag
+
+#### Fixed
+
+- **`tag create --github-release` verifies release assets even when GitHub omits the digest.** Trellis could mistake a matching file for a different one if GitHub returned the asset's metadata instead of its contents.
+
+#### Security
+
+- **`tag create --github-release` no longer prints the `origin` URL when it cannot identify the repository.** This keeps embedded tokens out of that error message. Trellis accepts GitHub HTTP and HTTPS URLs with a username or token and `ssh://` URLs with a port.
+
+### publish
+
+#### Fixed
+
+- **`trellis publish` no longer repeats failed builds or tests.** Trellis downloads dependencies separately so it can retry transient download failures without rerunning validation. By default, it attempts each upload once. With `--report`, it still retries an upload only when it can confirm the write did not take effect.
+
+- **`trellis publish` restores `manifest.toml` alongside `gleam.toml`.** Local path dependencies no longer point to Hex in the lockfile after publishing. If the package had no lockfile before validation, trellis removes the one Gleam created. This also applies when validation or publishing fails, on Ctrl-C, and on Unix `SIGTERM`.
+
+### lockfile
+
+#### Fixed
+
+- **`trellis lockfile refresh` stops immediately on version conflicts and invalid credentials.** Hex rate limits and transient network errors still use the retry limit and backoff in `publish.retry`.
+
 ## v1.9.0 - 2026-12-17
 
 
