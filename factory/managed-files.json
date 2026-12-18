@@ -1,0 +1,11 @@
+{
+  "format_version": 1,
+  "acme_version": "0.8.0",
+  "entries": [
+    {
+      "module": "ruleset",
+      "path": ".github/rulesets/main.json",
+      "sha256": "63fd2fbeafb964cca2d67df5eb411edb2878b6742ba3759e610ee54f1ab46571"
+    }
+  ]
+}

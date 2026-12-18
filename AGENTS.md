@@ -152,6 +152,11 @@ looking is a wire-format break accepted without looking.
 `website/src/content/docs/docs/reference.md` and `assets/man/` are generated.
 Edit the clap definitions, then run `just docs`.
 
+Acme generates `.github/rulesets/main.json` from `factory/factory.toml`.
+Use the Acme version in `acme.toolchain.acme.target_version`. Run `acme sync`
+after config changes and `acme sync --check` to check for drift. Neither
+command applies the ruleset to GitHub.
+
 ## Releasing trellis
 
 Releases are fully automated, fragment-driven, and hands-off after merge —
