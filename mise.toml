@@ -1,4 +1,4 @@
 [tools]
-# Both Acme workflows and local previews (changie batch auto --dry-run)
-# use this exact version.
+# Use the same Changie version for both Acme workflows and local previews
+# (`changie batch <level> --dry-run`).
 changie = "1.27.0"
