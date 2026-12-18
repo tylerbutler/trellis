@@ -1,5 +1,0 @@
-component: release
-kind: Security
-body: |-
-  **`release pr` no longer prints the `origin` URL when it cannot identify the repository.** This keeps embedded tokens out of that error message. Trellis accepts GitHub HTTP and HTTPS URLs with a username or token and `ssh://` URLs with a port.
-time: 2026-12-17T13:49:41-08:00

@@ -1,5 +1,0 @@
-component: changelog
-kind: Fixed
-body: |-
-  **`trellis changelog check` no longer hangs when hashing thousands of unreleased fragments.** If Git cannot read a fragment, the check reports Git's error instead of a generic write failure.
-time: 2026-12-17T13:53:45-08:00

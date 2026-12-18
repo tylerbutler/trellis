@@ -1,5 +1,0 @@
-component: changelog
-kind: Fixed
-body: |-
-  **`changelog check` reports missing fragments for changes to paths with non-ASCII characters.** Previously, a change to `src/café.gleam` alone could pass the check without a fragment.
-time: 2026-12-17T13:53:36-08:00
