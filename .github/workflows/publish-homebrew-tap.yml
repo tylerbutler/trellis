@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: tylerbutler/actions/publish-homebrew-formula@ed7d5e5f1d4370a5ccf06503916e3c301102ab1c # ratchet:tylerbutler/actions/publish-homebrew-formula@main
         with:
-          # Reuses the shared release App (see release-plz.yml, changie-release.yml).
+          # Reuses the shared release App (see release-plz.yml, release-intent.yml).
           # The App must be installed on tylerbutler/homebrew-tap with contents:write.
           app-id: ${{ secrets.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}

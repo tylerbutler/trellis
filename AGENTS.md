@@ -155,12 +155,13 @@ Edit the clap definitions, then run `just docs`.
 ## Releasing trellis
 
 Releases are fully automated, fragment-driven, and hands-off after merge —
-the same pipeline as [repoverlay](https://github.com/tylerbutler/repoverlay):
+acme manages release preparation, while the existing publishers remain
+project-owned:
 
 1. Every user-facing product change lands with a changie fragment (`changie new`);
    documentation, tests, and infrastructure alone do not need one. Fragments
    accumulate in `.changes/unreleased/`.
-2. On each push to `main`, `changie-release.yml` batches the fragments into a
+2. On each push to `main`, `release-intent.yml` batches the fragments into a
    release PR that bumps `Cargo.toml`, regenerates `Cargo.lock`, and updates
    `CHANGELOG.md`.
 3. Merging the release PR triggers `release-plz.yml`, which creates the
@@ -180,3 +181,32 @@ secrets (a GitHub App with `contents:write` here and on the tap), plus a
 `trellis-gleam`) for `release-plz.yml` to publish the crate. After changing
 `dist-workspace.toml`, regenerate the release workflow with `dist generate`
 and validate with `dist plan`.
+
+## Factory management
+
+`factory/factory.toml` pins acme 0.13.0. Install the project tools with
+`mise install`. Acme owns the files listed in `factory/managed-files.json`
+and the Changie pin in `mise.toml`; change the factory config and regenerate
+instead of editing managed outputs.
+
+Intake and Build-cloud are disabled; no agent workflows are generated.
+Do not enable a module only to install staged workflows.
+`GH_PAT` is the expected inference and assignment secret, not a configured
+credential. Activation needs separate owner approval, credential verification,
+an authored `commit-types.json`, compilation with gh-aw v1.4.8 and
+actionlint >=1.7.12, and the GitHub activation variables. The configured
+5000-credit limit and future `gpt-6.1-sol` builder do not authorize a run.
+
+No compiler or inference credentials are needed while agent modules are off:
+
+```sh
+mise exec -- acme sync --check
+mise exec -- acme sync
+mise exec -- acme doctor
+```
+
+Review generated changes before applying sync. CI remains authored;
+the ruleset requires its `test` check from GitHub Actions. CI selects stable
+explicitly and still checks Rust 1.88. Release preparation uses the pinned
+Rust toolchain to refresh `Cargo.lock`; manual release runs select the version
+from fragment kinds rather than a version override.

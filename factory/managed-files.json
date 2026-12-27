@@ -1,0 +1,63 @@
+{
+  "format_version": 2,
+  "acme_version": "0.13.0",
+  "entries": [
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/bug.yml",
+      "sha256": "a50476b279261180b84f47fa19d8c8235f269cefd416586a54de70ada7d9f579"
+    },
+    {
+      "module": "factory",
+      "path": ".github/ISSUE_TEMPLATE/config.yml",
+      "sha256": "1f103c6a9dd07cd13a9a6f17ace6b813f47747eb9cb7e00488cb2073caaf91bb"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/idea.yml",
+      "sha256": "fe847aaf234e2d725e826237362357c5e2f149c7c1cdff88ee948eaed90e6cf1"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/spec-request.yml",
+      "sha256": "1c81f55b1e7da8a44cb6e16b2693690c9e41a8bcd4b0cfd845cb636ddc1202f7"
+    },
+    {
+      "module": "issue-forms",
+      "path": ".github/ISSUE_TEMPLATE/tracking.yml",
+      "sha256": "7a813c03383f578bd8cf212d497de7bf24236657a55a732043101a1f7c30ab2a"
+    },
+    {
+      "module": "factory",
+      "path": ".github/labels.yml",
+      "sha256": "a06835e1b7c188a9d96734d162b5e1ecf4ffcba13b3fd10dc0ebabcb9f159e56"
+    },
+    {
+      "module": "ruleset",
+      "path": ".github/rulesets/main.json",
+      "sha256": "af34bc90a989510e601f46ac58b51f09ba716d5c22f7c083332051e2128432b7"
+    },
+    {
+      "module": "release_intent",
+      "path": ".github/workflows/changelog-check.yml",
+      "sha256": "a79dbc3116255f9765e445a2a7b86cf02e2f7b3b554593d1c34cc82b16102f8f"
+    },
+    {
+      "module": "release_intent",
+      "path": ".github/workflows/release-intent.yml",
+      "sha256": "f58acb0f6f5358318b72d8552f220e48ad768a1100cfef2b36c7cd344889e740"
+    }
+  ],
+  "settings": [
+    {
+      "owner": "release_intent",
+      "setting": "changie",
+      "path": "mise.toml",
+      "key": [
+        "tools",
+        "changie"
+      ],
+      "last_value": "1.27.0"
+    }
+  ]
+}

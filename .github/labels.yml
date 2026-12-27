@@ -1,0 +1,42 @@
+[
+  {
+    "color": "B60205",
+    "description": "A human decision or prerequisite is missing",
+    "name": "blocked"
+  },
+  {
+    "color": "D73A4A",
+    "description": "An existing behavior is incorrect",
+    "name": "bug"
+  },
+  {
+    "color": "A2EEEF",
+    "description": "A proposed change that needs a spec",
+    "name": "idea"
+  },
+  {
+    "color": "FBCA04",
+    "description": "Needs human review and merge",
+    "name": "needs-human-review"
+  },
+  {
+    "color": "D4C5F9",
+    "description": "Needs an explicit spec and acceptance scenarios",
+    "name": "needs-spec"
+  },
+  {
+    "color": "0E8A16",
+    "description": "Owner-approved scope; only the owner may apply",
+    "name": "ready-for-agent"
+  },
+  {
+    "color": "C5DEF5",
+    "description": "One work item; not build approval",
+    "name": "task"
+  },
+  {
+    "color": "5319E7",
+    "description": "Coordinates work; not an agent build task",
+    "name": "tracking"
+  }
+]

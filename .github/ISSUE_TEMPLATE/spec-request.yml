@@ -1,0 +1,51 @@
+name: Spec request
+description: Define one task for a human-approved spec. Use Tracking issue to coordinate multiple tasks.
+title: "[spec] "
+labels: [needs-spec, task]
+body:
+  - type: textarea
+    id: task-type
+    attributes:
+      label: Task type
+      description: Keep this exact standalone line for documentation-only spec authoring. It does not approve implementation.
+      value: "Task type: spec-authoring"
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: Link the brief or issue and state the intended outcome.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance scenarios
+      description: Specify inputs, outputs and pass criteria for every proposed stage.
+    validations:
+      required: true
+  - type: textarea
+    id: spec
+    attributes:
+      label: Spec and prerequisites
+      description: Link context and prerequisites. A prospective spec need not exist for spec authoring. Do not include an explicit Spec PR.
+      placeholder: |
+        Spec: https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md
+        Prerequisites:
+    validations:
+      required: false
+  - type: textarea
+    id: non-goals
+    attributes:
+      label: Non-goals
+      description: State the scope boundary and deferred work. AGENTS.md rules always apply; do not repeat them.
+    validations:
+      required: true
+  - type: textarea
+    id: risks
+    attributes:
+      label: Risks and human gates
+      description: Identify affected risk tiers and decisions that require the owner.
+    validations:
+      required: true

@@ -1,0 +1,100 @@
+[acme]
+schema_version = 1
+repository = "tylerbutler/trellis"
+profile = "cli"
+languages = ["rust"]
+autonomy = "L3"
+solo = true
+
+[acme.toolchain.acme]
+bootstrap = false
+version = "0.13.0"
+
+[acme.github.repository]
+allow_auto_merge = false
+allow_merge_commit = false
+allow_rebase_merge = false
+allow_squash_merge = true
+delete_branch_on_merge = true
+has_projects = true
+has_wiki = false
+
+[acme.github.ruleset]
+name = "main"
+target_ref = "refs/heads/main"
+bypass_actors = []
+dismiss_stale_reviews_on_push = true
+required_linear_history = true
+required_review_thread_resolution = true
+
+[acme.github.issue_forms]
+blank_issues_enabled = false
+
+[acme.budget]
+enforce_monthly = false
+enforce_ai_credits = true
+max_ai_credits_per_run = 5000
+reason = "Owner approved 5000 AI credits per agent workflow run. Activation requires separate approval."
+
+[acme.risk]
+default = "human-merge"
+auto_merge = []
+human_merge = ["**"]
+never_agent = ["**/.env", "**/.env.*", "secrets/**", "credentials/**", "scenarios/private/**"]
+path_gate_enforced = false
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+required_checks = [{ context = "test", integration_id = 15368 }]
+commands = []
+step_names = []
+
+[acme.modules.merge]
+enabled = true
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
+auto_merge = false
+
+[acme.modules.issue_forms]
+enabled = true
+
+[acme.modules.spec]
+enabled = true
+
+[acme.modules.intake]
+enabled = false
+staged = true
+workflow_enabled = false
+roles = ["admin"]
+
+[acme.modules.intake.engine]
+provider = "copilot"
+inference_token_secret = "GH_PAT"
+
+[acme.modules.build_cloud]
+enabled = false
+staged = true
+workflow_enabled = false
+assignment_enabled = false
+assignment_token_secret = "GH_PAT"
+token_configured = false
+token_verified = false
+max_repositories = 1
+max_pull_requests = 1
+target_minutes = 59
+
+[acme.modules.build_cloud.engine]
+provider = "copilot"
+inference_token_secret = "GH_PAT"
+builder_model = "gpt-6.1-sol"
+
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+
+[acme.modules.release_intent.changie]
+version_files = ["Cargo.toml:package.version"]
+update_cargo_lock = true
+pr_title_template = "chore(release): {version}"
+missing_entry_hint = "Run changie new; select the affected subcommand or trellis. See AGENTS.md."
