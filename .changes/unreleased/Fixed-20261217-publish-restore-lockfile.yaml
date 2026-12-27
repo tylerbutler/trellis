@@ -1,5 +1,0 @@
-component: publish
-kind: Fixed
-body: |-
-  **`trellis publish` restores `manifest.toml` alongside `gleam.toml`.** Local path dependencies no longer point to Hex in the lockfile after publishing. If the package had no lockfile before validation, trellis removes the one Gleam created. This also applies when validation or publishing fails, on Ctrl-C, and on Unix `SIGTERM`.
-time: 2026-12-17T13:58:01-08:00

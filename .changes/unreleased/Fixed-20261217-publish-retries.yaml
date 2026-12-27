@@ -1,5 +1,0 @@
-component: publish
-kind: Fixed
-body: |-
-  **`trellis publish` no longer repeats failed builds or tests.** Trellis downloads dependencies separately so it can retry transient download failures without rerunning validation. By default, it attempts each upload once. With `--report`, it still retries an upload only when it can confirm the write did not take effect.
-time: 2026-12-17T13:56:07-08:00
