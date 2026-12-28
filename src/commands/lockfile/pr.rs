@@ -34,6 +34,12 @@ impl Destination<'_> {
         let tree = git_stdout(root, &["write-tree"])?;
         if let Some(previous) = &self.expected
             && git_stdout(root, &["rev-parse", &format!("{previous}^{{tree}}")])? == tree
+            && !git_stdout(
+                root,
+                &["rev-list", "-n", "1", previous, "--not", base_commit],
+            )?
+            .trim()
+            .is_empty()
         {
             if self.pending.is_some() {
                 crate::status!("lockfile PR is unchanged");
@@ -49,6 +55,9 @@ impl Destination<'_> {
                     "-m",
                     &format!("{MARKER}{base_commit}\n{TREE_MARKER}{}", tree.trim()),
                 ],
+            )?;
+            owned_destination(root, "HEAD").context(
+                "lockfile commit changed while running commit hooks; no candidate was pushed",
             )?;
             self.check(root)?;
             let lease = format!(

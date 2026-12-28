@@ -269,3 +269,61 @@ fn lockfile_pr_reports_a_push_when_pr_revalidation_fails_afterward() {
     );
     assert_eq!(git_stdout(f.root.path(), &["status", "--porcelain"]), "");
 }
+
+#[test]
+fn lockfile_pr_rebuilds_a_retained_candidate_after_merge_and_revert() {
+    let f = Fixture::new();
+    f.command("").assert().success();
+    let previous = commit_of(f.root.path(), "origin/release/lockfiles");
+    git(
+        f.root.path(),
+        &[
+            "merge",
+            "--no-ff",
+            "origin/release/lockfiles",
+            "-m",
+            "merge lockfiles",
+        ],
+    );
+    git(f.root.path(), &["revert", "-m", "1", "--no-edit", "HEAD"]);
+    git(f.root.path(), &["push", "-q", "origin", "main"]);
+    let base = commit_of(f.root.path(), "HEAD");
+    f.command("").assert().success();
+    let candidate = commit_of(f.root.path(), "origin/release/lockfiles");
+    assert_ne!(candidate, previous);
+    assert_eq!(commit_of(f.root.path(), &format!("{candidate}^")), base);
+    assert_eq!(
+        git_stdout(
+            f.root.path(),
+            &["rev-parse", &format!("{candidate}^{{tree}}")]
+        ),
+        git_stdout(
+            f.root.path(),
+            &["rev-parse", &format!("{previous}^{{tree}}")]
+        ),
+    );
+}
+
+#[test]
+fn lockfile_pr_rejects_candidate_changes_from_a_commit_hook_before_push() {
+    let f = Fixture::new();
+    let hooks = f.root.path().join(".fake/hooks");
+    write(
+        &hooks.join("pre-commit"),
+        "#!/bin/sh\nprintf 'hook change\\n' > hook.txt\ngit add hook.txt\n",
+    );
+    make_executable(&hooks.join("pre-commit"));
+    git(
+        f.root.path(),
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let heads = f.heads();
+    f.command("")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("commit hooks"));
+    assert_eq!(f.heads(), heads);
+    assert!(!f.requests().contains("POST "));
+    assert!(!f.requests().contains("PATCH "));
+    assert_eq!(git_stdout(f.root.path(), &["status", "--porcelain"]), "");
+}
