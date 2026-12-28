@@ -1,7 +1,7 @@
 component: ci
 kind: Added
 body: |-
-  **`trellis ci generate` writes your GitHub Actions PR and release workflows.** List `pr`, `release`, or both under `workflows` in `[tools.trellis.ci]`. The release workflow prepares a release PR, publishes its merge commit, and then tags it. Set `qualify` to run your own reusable workflow at that commit first.
+  **`trellis ci generate` writes your GitHub Actions PR and release workflows.** List `pr`, `release`, or both under `workflows` in `[tools.trellis.ci]`. The release workflow prepares a release PR, publishes its merge commit, and then tags it.
 
     `--check` exits `1` when a file is missing or out of date. Updating a pinned action in place is allowed, and trellis does not replace a file it did not generate without `--force`.
 time: 2026-12-27T22:30:00-08:00

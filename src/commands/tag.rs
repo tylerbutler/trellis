@@ -658,7 +658,7 @@ fn reconcile_primary_latest(
     Ok(())
 }
 
-fn create_package_release(
+pub(super) fn create_package_release(
     workspace: &Workspace,
     dry_run: bool,
     options: &PackageReleaseOptions,
@@ -922,6 +922,10 @@ pub(super) fn outstanding<'a>(
                 && !github.release_published(&tag)?
             {
                 MissingRelease::GithubRelease
+            } else if let Some(github) = github
+                && !finalized(workspace, github, &tag)?
+            {
+                MissingRelease::Finalization
             } else {
                 continue;
             };
@@ -972,6 +976,38 @@ pub(super) fn outstanding<'a>(
         }
     }
     Ok(outstanding)
+}
+
+/// Whether a tagged release has the evidence `ci.finalize` promises.
+///
+/// The configuration at the tag decides: releases made before the workspace
+/// adopted finalization have no evidence and never will.
+fn finalized(workspace: &Workspace, github: &GitHubClient, tag: &str) -> Result<bool> {
+    let configured =
+        |ci: Option<&crate::config::CiConfig>| ci.is_some_and(|c| c.finalize.is_some());
+    if !configured(workspace.config.ci.as_ref()) {
+        return Ok(true);
+    }
+    let root = &workspace.root;
+    let reference = format!("refs/tags/{tag}");
+    git_stdout(root, &["fetch", "--no-tags", "origin", &reference])
+        .with_context(|| format!("cannot read tag `{tag}` from origin"))?;
+    let revision = git_stdout(root, &["rev-parse", "FETCH_HEAD^{commit}"])?;
+    let revision = revision.trim();
+    let mut adopted = false;
+    for file in [crate::workspace::TRELLIS_TOML, "gleam.toml"] {
+        let output = git_output(root, &["show", &format!("{revision}:./{file}")])?;
+        if !output.status.success() {
+            continue;
+        }
+        let document: toml::Value = toml::from_str(std::str::from_utf8(&output.stdout)?)
+            .with_context(|| format!("cannot parse `{file}` at tag `{tag}`"))?;
+        adopted |= ["tools", "trellis", "ci", "finalize"]
+            .iter()
+            .try_fold(&document, |value, key| value.get(key))
+            .is_some();
+    }
+    Ok(!adopted || github.release_finalized(tag, revision)?)
 }
 
 /// An immutable tag: created once, fetched when origin already has it, and

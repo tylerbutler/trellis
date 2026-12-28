@@ -207,63 +207,245 @@ fn a_workspace_below_the_repository_root_runs_in_its_own_directory() {
     check(&workspace).success();
 }
 
+/// A reusable workflow with string inputs and, optionally, artifact outputs.
+fn called(root: &Path, file: &str, inputs: &[&str], artifact: bool) {
+    let mut text = "on:\n  pull_request:\n  workflow_call:\n    inputs:\n".to_string();
+    for input in inputs {
+        text.push_str(&format!("      {input}:\n        type: string\n"));
+    }
+    if artifact {
+        text.push_str("    outputs:\n");
+        for output in ["artifact_id", "artifact_digest"] {
+            text.push_str(&format!(
+                "      {output}:\n        value: ${{{{ jobs.build.outputs.{output} }}}}\n"
+            ));
+        }
+    }
+    write(
+        &root.join(".github/workflows").join(file),
+        &format!("{text}jobs: {{}}\n"),
+    );
+}
+
+fn refuses(root: &Path, message: &str) {
+    trellis(root)
+        .args(["ci", "generate"])
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(message));
+}
+
+/// The text of one job in a generated workflow.
+fn job<'a>(workflow: &'a str, name: &str) -> &'a str {
+    let start = workflow.find(&format!("\n  {name}:\n")).unwrap() + 1;
+    let rest = &workflow[start..];
+    let end = rest
+        .match_indices("\n  ")
+        .skip(1)
+        .find(|(at, _)| rest[at + 3..].starts_with(|c: char| c.is_ascii_lowercase()))
+        .map_or(rest.len(), |(at, _)| at);
+    &rest[..end]
+}
+
+const QUALIFY: &str = "workflows = [\"release\"]\n[tools.trellis.ci.qualify]\n\
+     workflow = \"./.github/workflows/ci.yml\"";
+const FINALIZE: &str = "workflows = [\"release\"]\n[tools.trellis.ci.finalize]\n\
+     workflow = \"./.github/workflows/sign.yml\"";
+
 #[test]
 fn qualification_must_accept_the_release_revision() {
-    let tmp = repo("workflows = [\"release\"]\nqualify = \"./.github/workflows/ci.yml\"");
+    let tmp = repo(QUALIFY);
     let root = tmp.path();
-    let refused = |message: &str| {
-        trellis(root)
-            .args(["ci", "generate"])
-            .assert()
-            .code(3)
-            .stderr(predicate::str::contains(message));
-    };
-    refused("ci.yml");
-    write(
-        &root.join(".github/workflows/ci.yml"),
-        "on:\n  workflow_call:\njobs: {}\n",
-    );
-    refused("workflow_call");
-    write(
-        &root.join(".github/workflows/ci.yml"),
-        "on:\n  pull_request:\n  workflow_call:\n    inputs:\n      ref:\n        type: string\njobs: {}\n",
-    );
+    refuses(root, "ci.yml");
+    called(root, "ci.yml", &[], false);
+    refuses(root, "a string input `ref`");
+    called(root, "ci.yml", &["ref"], false);
     generate(root);
     let text = read(root, RELEASE);
     assert!(text.contains("uses: ./.github/workflows/ci.yml"));
-    assert!(text.contains("needs: qualify"));
-    assert!(!text.contains("secrets: inherit"));
+    assert!(job(&text, "publish").contains("needs: qualify"));
+    assert!(!text.contains("ci unpack"));
+}
+
+#[test]
+fn a_qualified_artifact_is_checked_before_publishing() {
+    let tmp = repo(&format!(
+        "{QUALIFY}\nartifact_paths = [\"packages/lat_core/priv/*.so\"]"
+    ));
+    let root = tmp.path();
+    called(root, "ci.yml", &["ref"], false);
+    refuses(root, "an output `artifact_id`, an output `artifact_digest`");
+    called(root, "ci.yml", &["ref"], true);
+    generate(root);
+    let text = read(root, RELEASE);
+    let publish = job(&text, "publish");
+    let position = |needle: &str| publish.find(needle).unwrap_or_else(|| panic!("{publish}"));
+    assert!(position("sha256sum --check") < position("trellis ci unpack"));
+    assert!(position("trellis ci unpack") < position("trellis publish"));
+    assert!(!job(&text, "tag").contains("ci unpack"));
+}
+
+#[test]
+fn nothing_is_tagged_or_prepared_unless_finalization_succeeds() {
+    let tmp = repo(FINALIZE);
+    let root = tmp.path();
+    called(root, "sign.yml", &["ref"], true);
+    refuses(root, "a string input `packages`");
+    called(root, "sign.yml", &["ref", "packages"], true);
+    generate(root);
+    let text = read(root, RELEASE);
+    let tag = job(&text, "tag");
+    assert!(tag.contains("needs: [publish, finalize]"));
+    assert!(tag.contains(
+        "(needs.finalize.result == 'success' || needs.publish.outputs.packages == '[]')"
+    ));
+    assert!(tag.contains("trellis release finalize"));
+    assert!(job(&text, "publish").contains("trellis release handoff"));
+    // Preparation follows tagging, never publication alone.
+    let prepare = job(&text, "prepare");
+    assert!(prepare.contains("needs.tag.result == 'success'"));
+    assert!(!prepare.contains("needs.publish.result"));
+}
+
+#[test]
+fn finalization_needs_a_github_release_for_every_version() {
+    let tmp = repo(FINALIZE);
+    let root = tmp.path();
+    called(root, "sign.yml", &["ref", "packages"], true);
+    let config = read(root, "gleam.toml");
+    write(
+        &root.join("gleam.toml"),
+        &format!("{config}\n[tools.trellis.publish]\npackage_tags = [\"major\"]\n"),
+    );
+    refuses(root, "needs an `exact` tag");
+}
+
+/// Each credential appears only in the job that needs it.
+#[test]
+fn credentials_stay_in_their_own_jobs() {
+    let tmp = repo(&format!(
+        "{QUALIFY}\npermissions = {{ id-token = \"write\" }}\n\
+         [tools.trellis.ci.finalize]\nworkflow = \"./.github/workflows/sign.yml\"\n\
+         permissions = {{ attestations = \"write\" }}"
+    ));
+    let root = tmp.path();
+    called(root, "ci.yml", &["ref"], false);
+    called(root, "sign.yml", &["ref", "packages"], true);
+    generate(root);
+    let text = read(root, RELEASE);
+    for (needle, jobs) in [
+        ("HEXPM_API_KEY", vec!["publish"]),
+        ("RELEASE_APP", vec!["prepare"]),
+        ("contents: write", vec!["tag"]),
+        ("id-token: write", vec!["qualify"]),
+        ("attestations: write", vec!["finalize"]),
+        ("secrets: inherit", vec![]),
+    ] {
+        let found: Vec<&str> = ["qualify", "publish", "finalize", "tag", "prepare"]
+            .into_iter()
+            .filter(|name| {
+                job(&text, name)
+                    .lines()
+                    .any(|line| line.contains(needle) && !line.contains("permission-contents"))
+            })
+            .collect();
+        assert_eq!(found, jobs, "{needle}");
+    }
 }
 
 #[test]
 fn invalid_configuration_is_rejected() {
-    for (ci, message) in [
-        ("workflows = [\"deploy\"]", "deploy"),
-        ("workflows = [\"pr\"]\nbase = \"a b\"", "ci.base"),
+    let hook = |key: &str, body: &str| {
+        format!("workflows = [\"release\"]\n[tools.trellis.ci.{key}]\n{body}")
+    };
+    let ci = "workflow = \"./.github/workflows/ci.yml\"";
+    for (config, message) in [
+        ("workflows = [\"deploy\"]".to_string(), "deploy"),
         (
-            "workflows = [\"release\"]\nqualify = \"ci.yml\"",
-            "ci.qualify",
+            "workflows = [\"pr\"]\nbase = \"a b\"".to_string(),
+            "ci.base",
         ),
         (
-            "workflows = [\"pr\"]\nqualify = \"./.github/workflows/ci.yml\"",
-            "release",
+            hook("qualify", "workflow = \"ci.yml\""),
+            "ci.qualify.workflow",
+        ),
+        (
+            hook("finalize", "workflow = \"other/repo/x.yml@v1\""),
+            "ci.finalize.workflow",
+        ),
+        (
+            QUALIFY.replace("release", "pr"),
+            "`ci.qualify` applies only to the `release` workflow",
+        ),
+        (
+            hook(
+                "qualify",
+                &format!("{ci}\npermissions = {{ contents = \"write\" }}"),
+            ),
+            "cannot grant `contents: write`",
+        ),
+        (
+            hook("qualify", &format!("{ci}\nartifact_paths = [\"../x\"]")),
+            "inside the workspace",
+        ),
+        (
+            "workflows = [\"release\"]\nprepare_command = \"echo ${{ secrets.X }}\"".to_string(),
+            "ci.prepare_command",
+        ),
+        (
+            "workflows = [\"pr\"]\nprepare_command = \"just prepare\"".to_string(),
+            "`ci.prepare_command` applies only",
         ),
     ] {
-        let tmp = repo(ci);
-        trellis(tmp.path())
-            .args(["ci", "generate"])
-            .assert()
-            .code(3)
-            .stderr(predicate::str::contains(message));
+        let tmp = repo(&config);
+        refuses(tmp.path(), message);
     }
     let tmp = tempfile::tempdir().unwrap();
     copy_fixture_to(tmp.path());
     init_repo(tmp.path());
-    trellis(tmp.path())
-        .args(["ci", "generate"])
-        .assert()
-        .code(3)
-        .stderr(predicate::str::contains("[tools.trellis.ci]"));
+    refuses(tmp.path(), "[tools.trellis.ci]");
+}
+
+#[test]
+fn the_prepare_command_runs_without_the_app_token() {
+    let tmp =
+        repo("workflows = [\"release\"]\nprepare_command = \"env > seen && echo \\\"$HOME\\\"\"");
+    generate(tmp.path());
+    let workflow = read(tmp.path(), RELEASE);
+    assert!(job(&workflow, "prepare").contains("setup-beam"));
+    assert!(workflow.contains(r#"PREPARE_COMMAND: "env > seen && echo \"$HOME\"""#));
+
+    let work = tempfile::tempdir().unwrap();
+    let (bin, log) = fake_trellis(work.path());
+    let output = std::process::Command::new("bash")
+        .args([
+            "-eo",
+            "pipefail",
+            "-c",
+            &script(&workflow, "Create or update the release PR"),
+        ])
+        .current_dir(work.path())
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .envs([("INPUT_PRE", ""), ("INPUT_SET", ""), ("INPUT_BUMP", "")])
+        .env("PREPARE_COMMAND", "env > seen && echo \"$HOME\"")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let args = fs::read_to_string(log).unwrap();
+    let command = args.split_once("--prepare-command\n").unwrap().1.trim_end();
+    // Run it as `release pr` does.
+    let status = std::process::Command::new("sh")
+        .args(["-c", command])
+        .current_dir(work.path())
+        .envs([("GITHUB_TOKEN", "app"), ("GH_TOKEN", "app")])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let seen = fs::read_to_string(work.path().join("seen")).unwrap();
+    assert!(!seen.contains("TOKEN=app"), "{seen}");
 }
 
 #[test]

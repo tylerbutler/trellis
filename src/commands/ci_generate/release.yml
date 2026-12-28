@@ -2,8 +2,8 @@ name: Trellis release
 
 # A push to the base branch prepares the release PR. Merging that PR publishes
 # its exact merge commit and then tags it. To recover, fix the cause and rerun
-# the failed run: finished work is skipped, and no new release is prepared
-# until every tag and GitHub Release of the last one exists.
+# the failed jobs: finished work is skipped, and no new release is prepared
+# until the last one is complete.
 
 on:
   push:
@@ -42,13 +42,17 @@ jobs:
 %QUALIFY%
 
   publish:
-%NEEDS%
+%NEEDS_QUALIFY%
     # Only a merged, same-repository release PR publishes.
     if: >-
       %MERGED%
     runs-on: ubuntu-latest
     permissions:
-      contents: write # tags and GitHub Releases
+      contents: read
+%ARTIFACT_PERMISSION%
+    outputs:
+      complete: ${{ steps.status.outputs.complete }}
+%PACKAGES_OUTPUT%
     steps:
       - uses: %CHECKOUT%
         with:
@@ -66,18 +70,35 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: trellis release status --github-release --github-output >> "$GITHUB_OUTPUT"
 
+%UNPACK%
+
 %PUBLISH%
 
-      - name: Tag the published commit
-        if: steps.status.outputs.complete != 'true'
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: trellis tag create --push --github-release
+%HANDOFF%
+
+%FINALIZE%
+
+  tag:
+%TAG_CONDITION%
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tags and GitHub Releases
+%EVIDENCE_PERMISSION%
+    steps:
+      - uses: %CHECKOUT%
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+%INSTALL%
+
+%TAG%
 
   prepare:
-    needs: publish
+    needs: [publish, tag]
     if: >-
-      !cancelled() && (needs.publish.result == 'success'
+      !cancelled() && (needs.tag.result == 'success'
+      || needs.publish.outputs.complete == 'true'
       || github.event_name == 'push'
       || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/%BASE_REF%'))
     runs-on: ubuntu-latest
@@ -100,6 +121,8 @@ jobs:
           ref: %BASE%
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
+
+%PREPARE_TOOLCHAIN%
 
 %INSTALL%
 
@@ -129,6 +152,7 @@ jobs:
           INPUT_PRE: ${{ inputs.pre }}
           INPUT_SET: ${{ inputs.set }}
           INPUT_BUMP: ${{ inputs.bump }}
+%PREPARE_ENV%
         run: |
           args=(--base %BASE% --branch release/pending --resume --auto-pre --skip-unchanged)
           if [ -n "$INPUT_PRE" ]; then args+=(--pre "$INPUT_PRE"); fi
@@ -140,4 +164,5 @@ jobs:
             line="${line%$'\r'}"
             if [ -n "$line" ]; then args+=(--bump "$line"); fi
           done <<< "$INPUT_BUMP"
+%PREPARE_ARGUMENT%
           trellis release pr "${args[@]}"

@@ -149,6 +149,7 @@ pub fn status(workspace: &Workspace, options: &StatusOptions) -> Result<bool> {
             let missing = match entry.missing {
                 MissingRelease::Tag => "needs tag",
                 MissingRelease::GithubRelease => "needs a GitHub Release for",
+                MissingRelease::Finalization => "needs finalization evidence for",
                 MissingRelease::SeriesTag => "has not moved",
             };
             println!(

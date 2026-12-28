@@ -6,8 +6,8 @@ name: Trellis release
 
 # A push to the base branch prepares the release PR. Merging that PR publishes
 # its exact merge commit and then tags it. To recover, fix the cause and rerun
-# the failed run: finished work is skipped, and no new release is prepared
-# until every tag and GitHub Release of the last one exists.
+# the failed jobs: finished work is skipped, and no new release is prepared
+# until the last one is complete.
 
 on:
   push:
@@ -53,7 +53,9 @@ jobs:
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     permissions:
-      contents: write # tags and GitHub Releases
+      contents: read
+    outputs:
+      complete: ${{ steps.status.outputs.complete }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,16 +88,33 @@ jobs:
           trellis publish --all-untagged \
             --report "$RUNNER_TEMP/trellis-publish-$GITHUB_RUN_ATTEMPT.json"
 
+  tag:
+    needs: publish
+    if: needs.publish.outputs.complete != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tags and GitHub Releases
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+      - name: Install trellis
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf \
+            "https://github.com/tylerbutler/trellis/releases/download/v${TRELLIS_VERSION}/trellis-gleam-installer.sh" | sh
+
       - name: Tag the published commit
-        if: steps.status.outputs.complete != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: trellis tag create --push --github-release
 
   prepare:
-    needs: publish
+    needs: [publish, tag]
     if: >-
-      !cancelled() && (needs.publish.result == 'success'
+      !cancelled() && (needs.tag.result == 'success'
+      || needs.publish.outputs.complete == 'true'
       || github.event_name == 'push'
       || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest

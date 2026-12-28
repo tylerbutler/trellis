@@ -9,7 +9,7 @@
 //! Dependabot and ratchet update them in place; treating that as drift would
 //! turn every such PR red.
 
-use crate::config::{CiConfig, CiWorkflow};
+use crate::config::{CiConfig, CiWorkflow, TagLevel};
 use crate::git;
 use crate::manifest::{self, Format};
 use crate::workspace::Workspace;
@@ -54,6 +54,55 @@ const PUBLISH: &str = r#"      # Exit 1 means uploads await approval on Hex: app
         run: |
           trellis publish --all-untagged \
             --report "$RUNNER_TEMP/trellis-publish-$GITHUB_RUN_ATTEMPT.json""#;
+
+const ACTIONS_READ: &str = "      actions: read # download the artifact";
+
+/// Fetch one artifact by ID, so a same-named artifact cannot stand in for it.
+const DOWNLOAD: &str = r#"        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.%JOB%.outputs.artifact_id }}
+          ARTIFACT_DIGEST: ${{ needs.%JOB%.outputs.artifact_digest }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/${ARTIFACT_ID:?}/zip" > "$RUNNER_TEMP/%JOB%.zip"
+          echo "${ARTIFACT_DIGEST#sha256:}  $RUNNER_TEMP/%JOB%.zip" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/%JOB%.zip" -d "$RUNNER_TEMP/%JOB%""#;
+
+const HANDOFF: &str = r#"      # Digests come from Hex, so a rerun describes the original upload.
+      - name: Describe the published packages
+        id: handoff
+        if: steps.status.outputs.complete != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: trellis release handoff --github-output >> "$GITHUB_OUTPUT""#;
+
+const TAG: &str = "      - name: Tag the published commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: trellis tag create --push --github-release";
+
+const TAG_CONDITION: &str = "    needs: publish
+    if: needs.publish.outputs.complete != 'true'";
+
+/// Only moving tags are left when the handoff is empty, and those need no
+/// evidence. Any other way to skip `finalize` leaves the release untagged.
+const FINALIZED_TAG_CONDITION: &str = "    needs: [publish, finalize]
+    if: >-
+      !cancelled() && needs.publish.result == 'success'
+      && needs.publish.outputs.complete != 'true'
+      && (needs.finalize.result == 'success' || needs.publish.outputs.packages == '[]')";
+
+const FINALIZED_TAG: &str = r#"      - name: Keep the evidence and tag the published commit
+        if: needs.publish.outputs.packages != '[]'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PACKAGES: ${{ needs.publish.outputs.packages }}
+        run: trellis release finalize --packages "$PACKAGES" --evidence "$RUNNER_TEMP/finalize"
+
+      - name: Move the remaining tags
+        if: needs.publish.outputs.packages == '[]'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: trellis tag create --push --github-release"#;
 
 /// What is wrong with one workflow file.
 pub struct Drift {
@@ -305,48 +354,34 @@ fn render(
             quoted(&layout.prefix)
         ));
     }
-    let (template, toolchain, qualify) = match workflow {
+    let mut blocks: Vec<(&str, Option<String>)> = vec![
+        ("DEFAULTS", Some(defaults)),
+        ("INSTALL", Some(INSTALL.to_string())),
+    ];
+    let mut text = match workflow {
         // The checks need no Gleam, but `doctor` compares the one on PATH with
         // a `.tool-versions` pin and would annotate every PR without it.
         CiWorkflow::Pr => {
             let step = toolchain
                 .filter(|t| publishes && matches!(t, Toolchain::ToolVersions(_)))
                 .map(|t| t.step());
-            (include_str!("ci_generate/pr.yml"), step, None)
+            blocks.push(("TOOLCHAIN", step));
+            include_str!("ci_generate/pr.yml").to_string()
         }
         CiWorkflow::Release => {
-            let step = if publishes {
-                Some(
-                    toolchain
-                        .context(
-                            "the release workflow installs the Gleam and Erlang versions your \
-                             repository pins, and found neither a .tool-versions nor a mise.toml \
-                             that pins both `gleam` and `erlang`",
-                        )?
-                        .step(),
-                )
-            } else {
-                None
-            };
-            let qualify = ci
-                .qualify
-                .as_deref()
-                .map(|path| qualify_job(layout, path))
-                .transpose()?;
-            (include_str!("ci_generate/release.yml"), step, qualify)
+            let step = toolchain.map(|t| t.step());
+            if publishes && step.is_none() {
+                bail!(
+                    "the release workflow installs the Gleam and Erlang versions your repository \
+                     pins, and found neither a .tool-versions nor a mise.toml that pins both \
+                     `gleam` and `erlang`"
+                );
+            }
+            blocks.extend(release_blocks(workspace, ci, layout, publishes, step)?);
+            include_str!("ci_generate/release.yml").to_string()
         }
     };
-
-    let mut text = template.to_string();
-    let needs = qualify.as_ref().map(|_| "    needs: qualify".to_string());
-    for (name, block) in [
-        ("DEFAULTS", Some(defaults)),
-        ("TOOLCHAIN", toolchain),
-        ("INSTALL", Some(INSTALL.to_string())),
-        ("PUBLISH", publishes.then(|| PUBLISH.to_string())),
-        ("QUALIFY", qualify),
-        ("NEEDS", needs),
-    ] {
+    for (name, block) in blocks {
         text = match block {
             Some(block) => text.replace(&format!("%{name}%\n"), &format!("{block}\n")),
             // Blocks set off by blank lines take one of them along.
@@ -370,31 +405,184 @@ fn render(
     Ok(format!("{MARKER}\n{HEADER_REST}\n{text}"))
 }
 
-/// The job that runs the repository's own CI against the release commit.
+/// The parts of the release workflow that depend on the configuration.
+fn release_blocks(
+    workspace: &Workspace,
+    ci: &CiConfig,
+    layout: &Layout,
+    publishes: bool,
+    toolchain: Option<String>,
+) -> Result<Vec<(&'static str, Option<String>)>> {
+    let download = |job: &str| DOWNLOAD.replace("%JOB%", job);
+    let artifact = ci
+        .qualify
+        .as_ref()
+        .is_some_and(|qualify| !qualify.artifact_paths.is_empty());
+    let qualify = ci
+        .qualify
+        .as_ref()
+        .map(|qualify| {
+            check_called(layout, "qualify", &qualify.workflow, &["ref"], artifact)?;
+            Ok::<_, anyhow::Error>(format!(
+                "  # Repository checks at the commit to release. They get no secrets.\n  \
+                 qualify:\n    if: >-\n      {MERGED}\n{}\n    uses: {}\n    with:\n      \
+                 ref: ${{{{ github.event.pull_request.merge_commit_sha }}}}",
+                permissions(&qualify.permissions),
+                qualify.workflow
+            ))
+        })
+        .transpose()?;
+    let finalize = ci
+        .finalize
+        .as_ref()
+        .map(|finalize| {
+            for member in workspace.members.iter().filter(|m| m.releasable()) {
+                if !member.tags.contains(&TagLevel::Exact) {
+                    bail!(
+                        "`ci.finalize` keeps evidence on a GitHub Release per version, so \
+                         package `{}` needs an `exact` tag",
+                        member.name
+                    );
+                }
+            }
+            check_called(
+                layout,
+                "finalize",
+                &finalize.workflow,
+                &["ref", "packages"],
+                true,
+            )?;
+            Ok(format!(
+                "  # Repository verification and signing of what was published. It gets no\n  \
+                 # secrets, and nothing is tagged unless it succeeds.\n  \
+                 finalize:\n    needs: publish\n    if: >-\n      \
+                 needs.publish.outputs.complete != 'true'\n      \
+                 && needs.publish.outputs.packages != '[]'\n{}\n    uses: {}\n    with:\n      \
+                 ref: ${{{{ github.event.pull_request.merge_commit_sha }}}}\n      \
+                 packages: ${{{{ needs.publish.outputs.packages }}}}",
+                permissions(&finalize.permissions),
+                finalize.workflow
+            ))
+        })
+        .transpose()?;
+    let finalizes = finalize.is_some();
+    let when = |condition: bool, text: &str| condition.then(|| text.to_string());
+    let prepares = ci.prepare_command.is_some();
+    Ok(vec![
+        ("NEEDS_QUALIFY", when(qualify.is_some(), "    needs: qualify")),
+        ("QUALIFY", qualify),
+        ("ARTIFACT_PERMISSION", when(artifact, ACTIONS_READ)),
+        (
+            "UNPACK",
+            artifact.then(|| {
+                format!(
+                    "      # Adds files to the checkout only if they were built from this commit.\n      \
+                     - name: Add the qualified files\n        \
+                     if: steps.status.outputs.complete != 'true'\n{}\n          \
+                     trellis ci unpack \"$RUNNER_TEMP/qualify\"",
+                    download("qualify")
+                )
+            }),
+        ),
+        ("PUBLISH", when(publishes, PUBLISH)),
+        ("HANDOFF", when(finalizes, HANDOFF)),
+        (
+            "PACKAGES_OUTPUT",
+            when(
+                finalizes,
+                "      packages: ${{ steps.handoff.outputs.packages }}",
+            ),
+        ),
+        ("FINALIZE", finalize),
+        (
+            "TAG_CONDITION",
+            Some(if finalizes {
+                FINALIZED_TAG_CONDITION.to_string()
+            } else {
+                TAG_CONDITION.to_string()
+            }),
+        ),
+        ("EVIDENCE_PERMISSION", when(finalizes, ACTIONS_READ)),
+        (
+            "TAG",
+            Some(if finalizes {
+                format!(
+                    "      - name: Download the evidence\n        \
+                     if: needs.publish.outputs.packages != '[]'\n{}\n\n{FINALIZED_TAG}",
+                    download("finalize")
+                )
+            } else {
+                TAG.to_string()
+            }),
+        ),
+        ("TOOLCHAIN", toolchain.clone().filter(|_| publishes)),
+        ("PREPARE_TOOLCHAIN", toolchain.filter(|_| prepares)),
+        (
+            "PREPARE_ENV",
+            ci.prepare_command
+                .as_deref()
+                .map(|command| format!("          PREPARE_COMMAND: {}", quoted(command))),
+        ),
+        (
+            "PREPARE_ARGUMENT",
+            when(
+                prepares,
+                "          # The command does not need the App token, so it does not get it.\n          \
+                 args+=(--prepare-command \"unset GITHUB_TOKEN GH_TOKEN; $PREPARE_COMMAND\")",
+            ),
+        ),
+    ])
+}
+
+fn permissions(extra: &BTreeMap<String, String>) -> String {
+    let mut text = "    permissions:\n      contents: read".to_string();
+    for (scope, access) in extra {
+        text.push_str(&format!("\n      {scope}: {access}"));
+    }
+    text
+}
+
+/// Check the interface of a called workflow.
 ///
-/// Without a declared `ref` input the called workflow would fail to start, or
-/// worse, check some other commit; both are better found here than after a
-/// release PR has merged.
-fn qualify_job(layout: &Layout, path: &str) -> Result<String> {
+/// A missing input or output would surface after a release PR has merged, and
+/// a missing `ref` could check some other commit. Both are better found here.
+fn check_called(
+    layout: &Layout,
+    key: &str,
+    path: &str,
+    inputs: &[&str],
+    artifact: bool,
+) -> Result<()> {
     let file = layout.repo.join(path.trim_start_matches("./"));
     let text = std::fs::read_to_string(&file)
-        .with_context(|| format!("cannot read `ci.qualify` workflow {}", file.display()))?;
-    let input = manifest::read_string(&text, Format::Yaml, "on.workflow_call.inputs.ref.type")
-        .ok()
-        .flatten();
-    if input.as_deref() != Some("string") {
+        .with_context(|| format!("cannot read `ci.{key}.workflow` {}", file.display()))?;
+    let read = |path: String| {
+        manifest::read_string(&text, Format::Yaml, &path)
+            .ok()
+            .flatten()
+    };
+    let mut missing = Vec::new();
+    for input in inputs {
+        if read(format!("on.workflow_call.inputs.{input}.type")).as_deref() != Some("string") {
+            missing.push(format!("a string input `{input}`"));
+        }
+    }
+    if artifact {
+        for output in ["artifact_id", "artifact_digest"] {
+            if read(format!("on.workflow_call.outputs.{output}.value")).is_none() {
+                missing.push(format!("an output `{output}`"));
+            }
+        }
+    }
+    if !missing.is_empty() {
         bail!(
-            "`ci.qualify` workflow {path} must accept the commit to check. Declare the input, \
-             and pass `ref: ${{{{ inputs.ref }}}}` to every actions/checkout step:\n\n\
-             on:\n  workflow_call:\n    inputs:\n      ref:\n        type: string\n        \
-             default: \"\""
+            "`ci.{key}.workflow` {path} must declare {} under `on.workflow_call`, and pass \
+             `ref: ${{{{ inputs.ref }}}}` to every actions/checkout step; see \
+             https://trellis.tylerbutler.com/docs/ci/#extending-the-pipeline",
+            missing.join(", ")
         );
     }
-    Ok(format!(
-        "  # Repository checks at the commit to release. They get no secrets.\n  \
-         qualify:\n    if: >-\n      {MERGED}\n    permissions:\n      contents: read\n    \
-         uses: {path}\n    with:\n      ref: ${{{{ github.event.pull_request.merge_commit_sha }}}}"
-    ))
+    Ok(())
 }
 
 /// Carry the pins of an existing generated file over to freshly rendered text.

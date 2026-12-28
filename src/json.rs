@@ -20,7 +20,8 @@
 //! `commands::ci::outputs`.
 
 use crate::workspace::Workspace;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Which invariant a [`Finding`] came from — a stable identifier a workflow can
 /// branch on, rather than a substring of the message.
@@ -654,6 +655,8 @@ pub enum MissingRelease {
     Tag,
     /// The published GitHub Release on that tag.
     GithubRelease,
+    /// The `ci.finalize` evidence on that GitHub Release.
+    Finalization,
     /// A moving tag is absent or names an older version.
     SeriesTag,
 }
@@ -679,6 +682,46 @@ pub struct ReleaseStatusDocument<'a> {
 
 impl ReleaseStatusDocument<'_> {
     pub const SCHEMA: &'static str = "trellis.release_status/1";
+}
+
+/// One published package, as a `ci.finalize` workflow receives it.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct HandoffPackage {
+    pub name: String,
+    pub version: String,
+    /// The exact tag, which does not exist yet.
+    pub tag: String,
+    /// Of the whole Hex tarball; absent for packages not published to Hex.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+}
+
+/// `trellis release handoff`.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ReleaseHandoffDocument {
+    pub schema: String,
+    pub packages: Vec<HandoffPackage>,
+}
+
+impl ReleaseHandoffDocument {
+    pub const SCHEMA: &'static str = "trellis.release_handoff/1";
+}
+
+/// The `trellis-finalization.json` asset on a finalized GitHub Release.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct FinalizationRecord<'a> {
+    pub schema: &'static str,
+    pub revision: &'a str,
+    pub package: &'a HandoffPackage,
+    /// SHA-256 by asset name.
+    pub evidence: BTreeMap<String, String>,
+}
+
+impl FinalizationRecord<'_> {
+    pub const SCHEMA: &'static str = "trellis.finalization/1";
 }
 
 /// `trellis version plan --json`.

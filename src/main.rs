@@ -474,6 +474,29 @@ enum ReleaseCommand {
         #[arg(long)]
         github_output: bool,
     },
+    /// Describe the published packages that are not tagged yet, as JSON
+    ///
+    /// This is the input of a `ci.finalize` workflow. Digests are read from
+    /// Hex, so a rerun describes the original upload. Needs a GitHub token.
+    Handoff {
+        /// Emit `packages=<json>` suitable for $GITHUB_OUTPUT
+        #[arg(long)]
+        github_output: bool,
+    },
+    /// Tag published packages and keep finalization evidence on their GitHub
+    /// Releases
+    ///
+    /// Attaches the files in <DIR>/<package>/ and a record of them, then
+    /// publishes each release. Fails before the first tag if a package has no
+    /// evidence or differs from the handoff.
+    Finalize {
+        /// The `packages` value from `release handoff`
+        #[arg(long, value_name = "JSON")]
+        packages: String,
+        /// Directory with one subdirectory of files per package
+        #[arg(long, value_name = "DIR")]
+        evidence: PathBuf,
+    },
     /// Reconcile tags against current manifest versions — no version bump,
     /// no unreleased changelog fragments required
     ///
@@ -524,7 +547,7 @@ struct TagCreateArgs {
     package: Option<String>,
     /// Upload a required local file (repeatable; requires --package)
     #[arg(long, requires = "package", value_name = "FILE")]
-    asset: Vec<std::path::PathBuf>,
+    asset: Vec<PathBuf>,
     /// Stage the package release as a draft without publishing it
     #[arg(long, requires = "package", conflicts_with = "finalize")]
     draft: bool,
@@ -604,6 +627,22 @@ enum CiCommand {
         #[arg(long, conflicts_with = "check")]
         force: bool,
     },
+    /// Collect the files in `ci.qualify.artifact_paths` for the publish job
+    ///
+    /// Writes the files and an inventory with the commit and their SHA-256
+    /// digests. Upload the directory as one workflow artifact.
+    Pack {
+        /// Output directory; must be absent or empty
+        dir: PathBuf,
+    },
+    /// Check a packed artifact and add its files to the checkout
+    ///
+    /// Refuses an artifact from another commit, an unexpected or missing file,
+    /// and any path that already exists. Checks everything before writing.
+    Unpack {
+        /// Directory with the extracted artifact
+        dir: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -627,7 +666,8 @@ fn main() -> ExitCode {
                 | ReleaseCommand::Status {
                     github_output: true,
                     ..
-                },
+                }
+                | ReleaseCommand::Handoff { .. },
         }
     );
     // Before anything prints, so every writer sees the same resolved settings.
@@ -906,6 +946,14 @@ fn dispatch(cli: Cli) -> Result<bool> {
                     github_output,
                 },
             ),
+            ReleaseCommand::Handoff { github_output } => {
+                commands::release_finalize::handoff(&workspace, github_output)?;
+                Ok(true)
+            }
+            ReleaseCommand::Finalize { packages, evidence } => {
+                commands::release_finalize::finalize(&workspace, &packages, &evidence)?;
+                Ok(true)
+            }
             ReleaseCommand::Bootstrap { args } => {
                 commands::tag::create(&workspace, &args.options())?;
                 Ok(true)
@@ -982,6 +1030,8 @@ fn dispatch(cli: Cli) -> Result<bool> {
                 CiCommand::Generate { check, force } => {
                     return commands::ci_generate::run(&workspace, check, force);
                 }
+                CiCommand::Pack { dir } => commands::ci_artifact::pack(&workspace, &dir)?,
+                CiCommand::Unpack { dir } => commands::ci_artifact::unpack(&workspace, &dir)?,
             }
             Ok(true)
         }

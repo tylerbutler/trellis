@@ -57,6 +57,7 @@ commands pretty-print, some emit one line for shell-variable capture).
 | `version plan --json` | `trellis.version_plan/1`<br />`{schema, bumped[], fragments_retained}` |
 | `version apply --json` | `trellis.version_apply/1`<br />`{schema, bumped[], lockfiles[], adopted[], fragments_retained}` |
 | `release pr --json` | `trellis.release_pr/1`<br />`{schema, outcome, base, branch, pr_number?, pr_url?, pr_action?, bumped[]}` |
+| `release handoff` | `trellis.release_handoff/1`<br />`{schema, packages[]}` |
 | `release status --json` | `trellis.release_status/1`<br />`{schema, complete, outstanding[]}` |
 | `tag plan --json` | `trellis.tag_plan/2`<br />`{schema, tags[]}` |
 | `publish --report <path>` | `trellis.publish/1`<br />`{schema, packages[]}` |
@@ -70,7 +71,10 @@ Notes:
   `hex`); `releasable` is true for `git_only` and `hex` packages.
   `graph` nodes also include both fields.
 - `release status`'s `outstanding[]` entries have `name`, `version`, `tag`, and
-  `missing`, which is `tag`, `github_release`, or `series_tag`.
+  `missing`, which is `tag`, `github_release`, `finalization`, or `series_tag`.
+- `release handoff`'s `packages[]` entries have `name`, `version`, `tag`, and,
+  for Hex packages, `sha256`. `--github-output` emits the same list as
+  `packages=<json>`.
 - `version plan`/`version apply` use the same `bumped[]` fields (`name`,
   `current`, `next`, `fragments`, `updated_dependencies[]`).
   `fragments` counts the source entries to render, including archived

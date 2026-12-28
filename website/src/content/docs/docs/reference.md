@@ -34,6 +34,8 @@ For global flags, see <a href="#trellis"><code>trellis</code></a>.
 <li><a href="#trellis-release"><code>release</code></a></li>
 <li><a href="#trellis-release-pr"><code>release pr</code></a></li>
 <li><a href="#trellis-release-status"><code>release status</code></a></li>
+<li><a href="#trellis-release-handoff"><code>release handoff</code></a></li>
+<li><a href="#trellis-release-finalize"><code>release finalize</code></a></li>
 <li><a href="#trellis-release-bootstrap"><code>release bootstrap</code></a></li>
 <li><a href="#trellis-tag"><code>tag</code></a></li>
 <li><a href="#trellis-tag-plan"><code>tag plan</code></a></li>
@@ -59,6 +61,8 @@ For global flags, see <a href="#trellis"><code>trellis</code></a>.
 <li><a href="#trellis-ci-outputs"><code>ci outputs</code></a></li>
 <li><a href="#trellis-ci-tag-package"><code>ci tag-package</code></a></li>
 <li><a href="#trellis-ci-generate"><code>ci generate</code></a></li>
+<li><a href="#trellis-ci-pack"><code>ci pack</code></a></li>
+<li><a href="#trellis-ci-unpack"><code>ci unpack</code></a></li>
 <li><a href="#trellis-completions"><code>completions</code></a></li>
 </ul>
 </div>
@@ -331,6 +335,8 @@ Release orchestration
 
 * `pr` — Create or update the release PR: version apply on a branch, push, open or refresh the PR via the GitHub API
 * `status` — Report whether every released version has its tags on origin
+* `handoff` — Describe the published packages that are not tagged yet, as JSON
+* `finalize` — Tag published packages and keep finalization evidence on their GitHub Releases
 * `bootstrap` — Reconcile tags against current manifest versions — no version bump, no unreleased changelog fragments required
 
 
@@ -379,6 +385,35 @@ A version counts as released once its changelog section is rendered, so a newly 
 * `--check` — Exit 1 when a release is incomplete
 * `--json` — Emit JSON instead of text
 * `--github-output` — Emit key=value records suitable for $GITHUB_OUTPUT
+
+
+
+## `trellis release handoff`
+
+Describe the published packages that are not tagged yet, as JSON
+
+This is the input of a `ci.finalize` workflow. Digests are read from Hex, so a rerun describes the original upload. Needs a GitHub token.
+
+**Usage:** `trellis release handoff [OPTIONS]`
+
+### **Options:**
+
+* `--github-output` — Emit `packages=<json>` suitable for $GITHUB_OUTPUT
+
+
+
+## `trellis release finalize`
+
+Tag published packages and keep finalization evidence on their GitHub Releases
+
+Attaches the files in <DIR>/<package>/ and a record of them, then publishes each release. Fails before the first tag if a package has no evidence or differs from the handoff.
+
+**Usage:** `trellis release finalize --packages <JSON> --evidence <DIR>`
+
+### **Options:**
+
+* `--packages <JSON>` — The `packages` value from `release handoff`
+* `--evidence <DIR>` — Directory with one subdirectory of files per package
 
 
 
@@ -564,6 +599,8 @@ Structured output for CI
 * `outputs` — Emit workspace facts as key=value lines for $GITHUB_OUTPUT
 * `tag-package` — Resolve a pushed tag (e.g. $GITHUB_REF_NAME) to its package name
 * `generate` — Write the GitHub Actions workflows configured in [tools.trellis.ci]
+* `pack` — Collect the files in `ci.qualify.artifact_paths` for the publish job
+* `unpack` — Check a packed artifact and add its files to the checkout
 
 
 
@@ -616,6 +653,34 @@ Regenerating keeps the action versions already pinned in a generated file and mo
 
 * `--check` — Write nothing; exit 1 if a workflow is missing or out of date
 * `--force` — Replace a file trellis did not generate
+
+
+
+## `trellis ci pack`
+
+Collect the files in `ci.qualify.artifact_paths` for the publish job
+
+Writes the files and an inventory with the commit and their SHA-256 digests. Upload the directory as one workflow artifact.
+
+**Usage:** `trellis ci pack <DIR>`
+
+### **Arguments:**
+
+* `<DIR>` — Output directory; must be absent or empty
+
+
+
+## `trellis ci unpack`
+
+Check a packed artifact and add its files to the checkout
+
+Refuses an artifact from another commit, an unexpected or missing file, and any path that already exists. Checks everything before writing.
+
+**Usage:** `trellis ci unpack <DIR>`
+
+### **Arguments:**
+
+* `<DIR>` — Directory with the extracted artifact
 
 
 

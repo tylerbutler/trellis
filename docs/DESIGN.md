@@ -639,6 +639,7 @@ lattice_core = { git = "https://github.com/x/lattice", ref = "4f2a9c81…", path
 trellis ci matrix [--since <ref>] [--json]   # {"include":[{"name","path","version"},…]}
 trellis ci outputs                            # packages/version_files/etc. as GHA outputs
 trellis ci generate [--check] [--force]       # write the [tools.trellis.ci] workflows
+trellis ci pack|unpack <dir>                  # hand qualified files to the publish job
 ```
 
 Emits the exact structures workflows consume, replacing every
@@ -828,9 +829,31 @@ cancellation. Publication checks the head and base of the merged PR and pins
 checkout to `merge_commit_sha`, including on reruns. Preparation checks out the
 current base branch instead of the event's commit.
 
-`ci.qualify` runs repository checks before publication. It gets no secrets, and
-must declare a `ref` input so that it can check the commit being released.
-Passing build artifacts into the publisher is out of scope here.
+**Extension points are contracts, not YAML.** Repositories need to add files to
+the release PR, publish files built elsewhere, and sign what was published.
+Arbitrary steps or a configurable job graph would hand them the credentials and
+the ordering, so there are three fixed points instead:
+
+- `prepare_command` is the existing `release pr --prepare-command`. The generated
+  script clears the App token from its environment. It is not a sandbox: a
+  process in the same job can still reach the token.
+- `qualify` can return files. `ci pack` records the commit and digests, and
+  `ci unpack` accepts only allowed, untracked paths built from the checked-out
+  commit. The workflow fetches the artifact by ID and digest from the called
+  workflow's outputs, so a same-named artifact cannot replace it.
+- `finalize` runs between publishing and tagging. Its input has digests read back
+  from Hex, not from the build, so a rerun describes the original upload.
+
+Called workflows get no secrets, and only permissions that cannot change the
+repository. Publishing and tagging are separate jobs, so the job with the Hex
+key cannot write to the repository.
+
+**A tag does not prove that signing finished.** With `finalize` configured,
+completion also needs `trellis-finalization.json` on the published GitHub
+Release, with every asset that the release recorded. It is stored there because
+workflow artifacts expire. The configuration at the tag decides whether the
+record is required, so adopting `finalize` does not invalidate older releases.
+Conflicting evidence is an error, never a replacement.
 
 Exact candidate tags remain immutable; candidate versions do not move package
 or repository series tags. GitHub prerelease classification comes from the

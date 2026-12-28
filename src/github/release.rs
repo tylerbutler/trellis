@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Seek, Write as _};
 use std::path::Path;
 
+/// Attached by `trellis release finalize`, last of all to be uploaded.
+pub const FINALIZATION_RECORD: &str = "trellis-finalization.json";
+
 const MARKER: &str = "<!-- trellis.release_assets/1\n";
 
 fn asset_digest(hash: Sha256) -> String {
@@ -216,6 +219,30 @@ impl GitHubClient {
             );
         }
         Ok(())
+    }
+
+    /// Whether `tag` has a published release at `revision` that holds its
+    /// finalization record and every other asset it recorded.
+    pub fn release_finalized(&self, tag: &str, revision: &str) -> Result<bool> {
+        let Some(release) = self.read_release(tag)?.filter(|release| !release.draft) else {
+            return Ok(false);
+        };
+        let Some(intent) = recorded_intent(release.body.as_deref().unwrap_or(""))? else {
+            return Ok(false);
+        };
+        if intent.revision.trim() != revision || !intent.assets.contains_key(FINALIZATION_RECORD) {
+            return Ok(false);
+        }
+        let assets = self.release_assets(release.id)?;
+        for (name, digest) in &intent.assets {
+            let Some(asset) = assets.iter().find(|asset| &asset.name == name) else {
+                return Ok(false);
+            };
+            if !self.asset_matches(asset, digest)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(super) fn check_recorded_assets(&self, release: &serde_json::Value) -> Result<()> {
