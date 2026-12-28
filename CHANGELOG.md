@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## v1.11.0 - 2026-12-28
+
+
+### ci
+
+#### Added
+
+- **`trellis ci generate` can write the `prepare` and `publish` workflows separately.** `trellis-prepare.yml` creates or updates the release PR. `trellis-publish.yml` publishes and tags it when it merges, and then starts the next preparation. List only one in `ci.workflows` if something else does the other half.
+
+  `release` still generates the whole pipeline, now as these two files. If you use it, run `trellis ci generate` once after upgrading. It deletes the generated `trellis-release.yml`.
+
 ## v1.10.0 - 2026-12-28
 
 
