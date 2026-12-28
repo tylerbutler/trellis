@@ -734,7 +734,7 @@ requirement of the tool; both shapes are supported.
 
 ### Candidate publication in Gleam workspaces
 
-The generated release workflow implements the publish-then-tag shape for
+The generated publish workflow implements the publish-then-tag shape for
 Gleam/Hex, separately from trellis's own Cargo pipeline. `release pr` shares
 the version override parser and uses the same overrides for planning and
 application. Each candidate is regenerated from its selected base. Source

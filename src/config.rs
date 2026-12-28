@@ -79,6 +79,8 @@ pub struct ReleaseConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct CiConfig {
+    /// `release` is expanded to `prepare` and `publish` when this is read.
+    #[serde(deserialize_with = "ci_workflows")]
     pub workflows: Vec<CiWorkflow>,
     /// The branch releases are prepared from and merged to.
     #[serde(default = "default_ci_base")]
@@ -113,23 +115,50 @@ pub struct CiFinalize {
     pub permissions: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
+fn ci_workflows<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Vec<CiWorkflow>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Choice {
+        Pr,
+        Release,
+        Prepare,
+        Publish,
+    }
+    let choices = Vec::<Choice>::deserialize(deserializer)?;
+    Ok(choices
+        .iter()
+        .flat_map(|choice| match choice {
+            Choice::Pr => &[CiWorkflow::Pr][..],
+            Choice::Release => &[CiWorkflow::Prepare, CiWorkflow::Publish],
+            Choice::Prepare => &[CiWorkflow::Prepare],
+            Choice::Publish => &[CiWorkflow::Publish],
+        })
+        .copied()
+        .collect())
+}
+
+/// One generated file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CiWorkflow {
     /// `doctor` and `changelog check` on every pull request.
     Pr,
-    /// Release PR preparation, publishing, and tagging.
-    Release,
+    /// Release PR preparation.
+    Prepare,
+    /// Publishing and tagging of a merged release PR.
+    Publish,
 }
 
 impl CiWorkflow {
-    pub const ALL: [CiWorkflow; 2] = [CiWorkflow::Pr, CiWorkflow::Release];
+    pub const ALL: [CiWorkflow; 3] = [CiWorkflow::Pr, CiWorkflow::Prepare, CiWorkflow::Publish];
 
     /// Repository-relative path of the generated file.
     pub fn file(self) -> &'static str {
         match self {
             CiWorkflow::Pr => ".github/workflows/trellis-pr.yml",
-            CiWorkflow::Release => ".github/workflows/trellis-release.yml",
+            CiWorkflow::Prepare => ".github/workflows/trellis-prepare.yml",
+            CiWorkflow::Publish => ".github/workflows/trellis-publish.yml",
         }
     }
 }
@@ -200,18 +229,28 @@ impl CiConfig {
                 bail!("`ci.qualify.artifact_paths` `{path}` must be a glob inside the workspace");
             }
         }
-        if !self.workflows.contains(&CiWorkflow::Release) {
-            for (key, set) in [
-                ("prepare_command", self.prepare_command.is_some()),
-                ("qualify", self.qualify.is_some()),
-                ("finalize", self.finalize.is_some()),
-            ] {
-                if set {
-                    bail!(
-                        "`ci.{key}` applies only to the `release` workflow; add it to \
-                         `ci.workflows`"
-                    );
-                }
+        for (key, set, workflow, name) in [
+            (
+                "prepare_command",
+                self.prepare_command.is_some(),
+                CiWorkflow::Prepare,
+                "prepare",
+            ),
+            (
+                "qualify",
+                self.qualify.is_some(),
+                CiWorkflow::Publish,
+                "publish",
+            ),
+            (
+                "finalize",
+                self.finalize.is_some(),
+                CiWorkflow::Publish,
+                "publish",
+            ),
+        ] {
+            if set && !self.workflows.contains(&workflow) {
+                bail!("`ci.{key}` applies only to the `{name}` workflow; add it to `ci.workflows`");
             }
         }
         Ok(())

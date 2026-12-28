@@ -12,7 +12,7 @@ use std::net::TcpListener;
 use std::path::Path;
 
 const SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const FINALIZE: &str = "\n[tools.trellis.ci]\nworkflows = [\"release\"]\n\n\
+const FINALIZE: &str = "\n[tools.trellis.ci]\nworkflows = [\"publish\"]\n\n\
      [tools.trellis.ci.finalize]\nworkflow = \"./.github/workflows/sign.yml\"\n";
 
 /// A Hex API on which every version is public.

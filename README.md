@@ -723,8 +723,8 @@ trellis ci unpack <dir>
 ```
 
 `generate` writes the GitHub Actions workflows named in the workspace root: a
-PR gate, and a release pipeline that prepares a release PR, publishes its merge
-commit, and tags it.
+PR gate, a workflow that prepares a release PR, and a workflow that publishes its
+merge commit and tags it.
 
 ```toml
 [tools.trellis.ci]

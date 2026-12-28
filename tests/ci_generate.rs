@@ -9,7 +9,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const PR: &str = ".github/workflows/trellis-pr.yml";
-const RELEASE: &str = ".github/workflows/trellis-release.yml";
+const PREPARE: &str = ".github/workflows/trellis-prepare.yml";
+const PUBLISH: &str = ".github/workflows/trellis-publish.yml";
+/// The combined workflow that trellis 1.10.0 generated.
+const RETIRED: &str = ".github/workflows/trellis-release.yml";
+const ALL: &str = "workflows = [\"pr\", \"prepare\", \"publish\"]";
 
 fn configure(root: &Path, ci: &str) {
     write(
@@ -53,26 +57,28 @@ fn edit(root: &Path, file: &str, from: &str, to: &str) {
 
 #[test]
 fn generates_the_configured_workflows_and_detects_drift() {
-    let tmp = repo("workflows = [\"pr\", \"release\"]");
+    let tmp = repo(ALL);
     let root = tmp.path();
-    check(root)
-        .code(1)
-        .stdout(predicate::str::contains(PR).and(predicate::str::contains(RELEASE)));
+    check(root).code(1).stdout(
+        predicate::str::contains(PR)
+            .and(predicate::str::contains(PREPARE))
+            .and(predicate::str::contains(PUBLISH)),
+    );
     assert!(!root.join(PR).exists(), "--check must not write");
 
     generate(root);
     check(root).success();
-    edit(root, RELEASE, "release/pending", "release/other");
+    edit(root, PUBLISH, "release/pending", "release/other");
     check(root)
         .code(1)
-        .stdout(predicate::str::contains(RELEASE).and(predicate::str::contains(PR).not()));
+        .stdout(predicate::str::contains(PUBLISH).and(predicate::str::contains(PR).not()));
     generate(root);
     check(root).success();
 }
 
 #[test]
 fn updated_pins_are_not_drift_and_survive_regeneration() {
-    let tmp = repo("workflows = [\"pr\", \"release\"]");
+    let tmp = repo(ALL);
     let root = tmp.path();
     generate(root);
     let pin = read(root, PR)
@@ -109,15 +115,15 @@ fn refuses_to_replace_newer_output() {
 
 #[test]
 fn never_overwrites_a_handwritten_file_without_force() {
-    let tmp = repo("workflows = [\"pr\", \"release\"]");
+    let tmp = repo(ALL);
     let root = tmp.path();
-    write(&root.join(RELEASE), "name: mine\n");
+    write(&root.join(PUBLISH), "name: mine\n");
     trellis(root)
         .args(["ci", "generate"])
         .assert()
         .code(3)
         .stderr(predicate::str::contains("--force"));
-    assert_eq!(read(root, RELEASE), "name: mine\n");
+    assert_eq!(read(root, PUBLISH), "name: mine\n");
     assert!(!root.join(PR).exists(), "nothing is written on refusal");
     trellis(root)
         .args(["ci", "generate", "--force"])
@@ -128,34 +134,35 @@ fn never_overwrites_a_handwritten_file_without_force() {
 
 #[test]
 fn removes_only_generated_files_that_are_no_longer_configured() {
-    let tmp = repo("workflows = [\"pr\", \"release\"]");
+    let tmp = repo(ALL);
     let root = tmp.path();
     generate(root);
     configure(root, "workflows = [\"pr\"]");
     check(root)
         .code(1)
-        .stdout(predicate::str::contains(RELEASE));
+        .stdout(predicate::str::contains(PUBLISH));
     generate(root);
-    assert!(!root.join(RELEASE).exists());
+    assert!(!root.join(PUBLISH).exists());
 
-    write(&root.join(RELEASE), "name: mine\n");
+    write(&root.join(PUBLISH), "name: mine\n");
     check(root).success();
     generate(root);
-    assert_eq!(read(root, RELEASE), "name: mine\n");
+    assert_eq!(read(root, PUBLISH), "name: mine\n");
 }
 
 #[test]
 fn mise_installs_the_tools_that_the_repository_pins() {
-    let tmp = repo("workflows = [\"pr\", \"release\"]");
+    let tmp = repo(ALL);
     let root = tmp.path();
     generate(root);
-    let release = read(root, RELEASE);
-    let publish = job(&release, "publish");
+    let publish_file = read(root, PUBLISH);
+    let prepare_file = read(root, PREPARE);
+    let publish = job(&publish_file, "publish");
     assert!(
         publish.contains("jdx/mise-action@") && !publish.contains("install"),
         "{publish}"
     );
-    for text in [release.as_str(), &read(root, PR)] {
+    for text in [&publish_file, &prepare_file, &read(root, PR)] {
         assert!(
             !text.contains("setup-beam") && !text.contains("curl"),
             "{text}"
@@ -164,8 +171,8 @@ fn mise_installs_the_tools_that_the_repository_pins() {
         assert!(text.contains("mise use --global \"github:tylerbutler/trellis@$TRELLIS_VERSION\""));
     }
     // Jobs that only run trellis do not wait for Erlang.
-    assert!(job(&release, "tag").contains("install: false"));
-    assert!(job(&release, "prepare").contains("install: false"));
+    assert!(job(&publish_file, "tag").contains("install: false"));
+    assert!(job(&prepare_file, "prepare").contains("install: false"));
     // `doctor` compares the installed Gleam with .tool-versions.
     assert!(read(root, PR).contains("install_args: \"gleam\""));
 
@@ -186,20 +193,21 @@ fn a_trellis_pin_in_mise_is_the_only_one() {
         ),
         ("trellis", "[tools]\ntrellis = \"1.10.0\"\n"),
     ] {
-        let tmp = repo("workflows = [\"pr\", \"release\"]");
+        let tmp = repo(ALL);
         let root = tmp.path();
         generate(root);
         write(&root.join("mise.toml"), table);
         check(root).code(1);
         generate(root);
         check(root).success();
-        let release = read(root, RELEASE);
-        for text in [release.as_str(), &read(root, PR)] {
+        let publish = read(root, PUBLISH);
+        let prepare = read(root, PREPARE);
+        for text in [&publish, &prepare, &read(root, PR)] {
             assert!(!text.contains("TRELLIS_VERSION:"), "{text}");
             assert!(!text.contains("mise use"), "{text}");
         }
-        for name in ["tag", "prepare"] {
-            assert!(job(&release, name).contains(&format!("install_args: \"{key}\"")));
+        for (text, name) in [(&publish, "tag"), (&prepare, "prepare")] {
+            assert!(job(text, name).contains(&format!("install_args: \"{key}\"")));
         }
         assert!(read(root, PR).contains(&format!("install_args: \"gleam {key}\"")));
     }
@@ -207,7 +215,7 @@ fn a_trellis_pin_in_mise_is_the_only_one() {
 
 #[test]
 fn dependencies_that_build_with_rebar3_need_a_pin_for_it() {
-    let tmp = repo("workflows = [\"release\"]");
+    let tmp = repo("workflows = [\"publish\"]");
     let root = tmp.path();
     write(
         &root.join("packages/lat_core/manifest.toml"),
@@ -229,7 +237,7 @@ fn workspaces_without_hex_packages_do_not_publish_or_need_a_toolchain() {
         &root.join("trellis.toml"),
         "[tools.trellis]\nmembers = [\"plugins/*\"]\n\
          [tools.trellis.adapter]\nmanifest = \"plugin.json\"\n\
-         [tools.trellis.ci]\nworkflows = [\"pr\", \"release\"]\n",
+         [tools.trellis.ci]\nworkflows = [\"pr\", \"prepare\", \"publish\"]\n",
     );
     write(
         &root.join("plugins/alpha/plugin.json"),
@@ -237,7 +245,7 @@ fn workspaces_without_hex_packages_do_not_publish_or_need_a_toolchain() {
     );
     init_repo(root);
     generate(root);
-    let text = read(root, RELEASE);
+    let text = read(root, PUBLISH);
     assert!(!text.contains("HEXPM") && text.contains("install: false"));
     assert!(text.contains("trellis tag create --push --github-release"));
 }
@@ -248,14 +256,14 @@ fn a_workspace_below_the_repository_root_runs_in_its_own_directory() {
     let root = tmp.path();
     let workspace = root.join("gleam");
     copy_fixture_to(&workspace);
-    configure(&workspace, "workflows = [\"release\"]");
+    configure(&workspace, "workflows = [\"publish\"]");
     write(
         &workspace.join(".tool-versions"),
         "erlang 28.1\ngleam 1.19.2\n",
     );
     init_repo(root);
     generate(&workspace);
-    let text = read(root, RELEASE);
+    let text = read(root, PUBLISH);
     assert!(text.contains("working-directory: \"gleam\""), "{text}");
     assert!(text.contains("working_directory: \"gleam\""), "{text}");
     check(&workspace).success();
@@ -301,9 +309,9 @@ fn job<'a>(workflow: &'a str, name: &str) -> &'a str {
     &rest[..end]
 }
 
-const QUALIFY: &str = "workflows = [\"release\"]\n[tools.trellis.ci.qualify]\n\
+const QUALIFY: &str = "workflows = [\"prepare\", \"publish\"]\n[tools.trellis.ci.qualify]\n\
      workflow = \"./.github/workflows/ci.yml\"";
-const FINALIZE: &str = "workflows = [\"release\"]\n[tools.trellis.ci.finalize]\n\
+const FINALIZE: &str = "workflows = [\"prepare\", \"publish\"]\n[tools.trellis.ci.finalize]\n\
      workflow = \"./.github/workflows/sign.yml\"";
 
 #[test]
@@ -315,7 +323,7 @@ fn qualification_must_accept_the_release_revision() {
     refuses(root, "a string input `ref`");
     called(root, "ci.yml", &["ref"], false);
     generate(root);
-    let text = read(root, RELEASE);
+    let text = read(root, PUBLISH);
     assert!(text.contains("uses: ./.github/workflows/ci.yml"));
     assert!(job(&text, "publish").contains("needs: qualify"));
     assert!(!text.contains("ci unpack"));
@@ -331,7 +339,7 @@ fn a_qualified_artifact_is_checked_before_publishing() {
     refuses(root, "an output `artifact_id`, an output `artifact_digest`");
     called(root, "ci.yml", &["ref"], true);
     generate(root);
-    let text = read(root, RELEASE);
+    let text = read(root, PUBLISH);
     let publish = job(&text, "publish");
     let position = |needle: &str| publish.find(needle).unwrap_or_else(|| panic!("{publish}"));
     assert!(position("sha256sum --check") < position("trellis ci unpack"));
@@ -340,14 +348,14 @@ fn a_qualified_artifact_is_checked_before_publishing() {
 }
 
 #[test]
-fn nothing_is_tagged_or_prepared_unless_finalization_succeeds() {
+fn nothing_is_tagged_unless_finalization_succeeds() {
     let tmp = repo(FINALIZE);
     let root = tmp.path();
     called(root, "sign.yml", &["ref"], true);
     refuses(root, "a string input `packages`");
     called(root, "sign.yml", &["ref", "packages"], true);
     generate(root);
-    let text = read(root, RELEASE);
+    let text = read(root, PUBLISH);
     let tag = job(&text, "tag");
     assert!(tag.contains("needs: [publish, finalize]"));
     assert!(tag.contains(
@@ -355,10 +363,6 @@ fn nothing_is_tagged_or_prepared_unless_finalization_succeeds() {
     ));
     assert!(tag.contains("trellis release finalize"));
     assert!(job(&text, "publish").contains("trellis release handoff"));
-    // Preparation follows tagging, never publication alone.
-    let prepare = job(&text, "prepare");
-    assert!(prepare.contains("needs.tag.result == 'success'"));
-    assert!(!prepare.contains("needs.publish.result"));
 }
 
 #[test]
@@ -386,7 +390,8 @@ fn credentials_stay_in_their_own_jobs() {
     called(root, "ci.yml", &["ref"], false);
     called(root, "sign.yml", &["ref", "packages"], true);
     generate(root);
-    let text = read(root, RELEASE);
+    let publish = read(root, PUBLISH);
+    let prepare = read(root, PREPARE);
     for (needle, jobs) in [
         ("HEXPM_API_KEY", vec!["publish"]),
         ("RELEASE_APP", vec!["prepare"]),
@@ -395,14 +400,21 @@ fn credentials_stay_in_their_own_jobs() {
         ("attestations: write", vec!["finalize"]),
         ("secrets: inherit", vec![]),
     ] {
-        let found: Vec<&str> = ["qualify", "publish", "finalize", "tag", "prepare"]
-            .into_iter()
-            .filter(|name| {
-                job(&text, name)
-                    .lines()
-                    .any(|line| line.contains(needle) && !line.contains("permission-contents"))
-            })
-            .collect();
+        let found: Vec<&str> = [
+            (&publish, "qualify"),
+            (&publish, "publish"),
+            (&publish, "finalize"),
+            (&publish, "tag"),
+            (&prepare, "prepare"),
+        ]
+        .into_iter()
+        .filter(|(text, name)| {
+            job(text, name)
+                .lines()
+                .any(|line| line.contains(needle) && !line.contains("permission-contents"))
+        })
+        .map(|(_, name)| name)
+        .collect();
         assert_eq!(found, jobs, "{needle}");
     }
 }
@@ -410,7 +422,7 @@ fn credentials_stay_in_their_own_jobs() {
 #[test]
 fn invalid_configuration_is_rejected() {
     let hook = |key: &str, body: &str| {
-        format!("workflows = [\"release\"]\n[tools.trellis.ci.{key}]\n{body}")
+        format!("workflows = [\"publish\"]\n[tools.trellis.ci.{key}]\n{body}")
     };
     let ci = "workflow = \"./.github/workflows/ci.yml\"";
     for (config, message) in [
@@ -428,8 +440,8 @@ fn invalid_configuration_is_rejected() {
             "ci.finalize.workflow",
         ),
         (
-            QUALIFY.replace("release", "pr"),
-            "`ci.qualify` applies only to the `release` workflow",
+            QUALIFY.replace(", \"publish\"", ""),
+            "`ci.qualify` applies only to the `publish` workflow",
         ),
         (
             hook(
@@ -443,11 +455,11 @@ fn invalid_configuration_is_rejected() {
             "inside the workspace",
         ),
         (
-            "workflows = [\"release\"]\nprepare_command = \"echo ${{ secrets.X }}\"".to_string(),
+            "workflows = [\"prepare\"]\nprepare_command = \"echo ${{ secrets.X }}\"".to_string(),
             "ci.prepare_command",
         ),
         (
-            "workflows = [\"pr\"]\nprepare_command = \"just prepare\"".to_string(),
+            "workflows = [\"pr\", \"publish\"]\nprepare_command = \"just prepare\"".to_string(),
             "`ci.prepare_command` applies only",
         ),
     ] {
@@ -463,9 +475,9 @@ fn invalid_configuration_is_rejected() {
 #[test]
 fn the_prepare_command_runs_without_the_app_token() {
     let tmp =
-        repo("workflows = [\"release\"]\nprepare_command = \"env > seen && echo \\\"$HOME\\\"\"");
+        repo("workflows = [\"prepare\"]\nprepare_command = \"env > seen && echo \\\"$HOME\\\"\"");
     generate(tmp.path());
-    let workflow = read(tmp.path(), RELEASE);
+    let workflow = read(tmp.path(), PREPARE);
     // It can use every tool that the repository pins.
     assert!(!job(&workflow, "prepare").contains("install: false"));
     assert!(workflow.contains(r#"PREPARE_COMMAND: "env > seen && echo \"$HOME\"""#));
@@ -505,7 +517,7 @@ fn the_prepare_command_runs_without_the_app_token() {
 
 #[test]
 fn doctor_warns_about_drift_without_failing() {
-    let tmp = repo("workflows = [\"release\"]");
+    let tmp = repo("workflows = [\"publish\"]");
     let root = tmp.path();
     let doctor = || {
         trellis(root)
@@ -546,9 +558,9 @@ fn fake_trellis(root: &Path) -> (PathBuf, PathBuf) {
 
 #[test]
 fn manual_inputs_reach_trellis_as_literal_arguments() {
-    let tmp = repo("workflows = [\"release\"]");
+    let tmp = repo("workflows = [\"prepare\"]");
     generate(tmp.path());
-    let workflow = read(tmp.path(), RELEASE);
+    let workflow = read(tmp.path(), PREPARE);
     let script = script(&workflow, "Create or update the release PR");
     assert!(!script.contains("${{"), "inputs must arrive through env");
 
@@ -605,15 +617,105 @@ fn manual_inputs_reach_trellis_as_literal_arguments() {
     assert!(!work.path().join("bad").exists());
 }
 
-/// The published example is generator output; only its pins may differ.
+/// The published examples are generator output; only their pins may differ.
 #[test]
-fn the_checked_in_example_is_current() {
-    let tmp = repo("workflows = [\"release\"]");
+fn the_checked_in_examples_are_current() {
+    let tmp = repo("workflows = [\"prepare\", \"publish\"]");
     let root = tmp.path();
-    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/trellis-release.yml");
-    write(
-        &root.join(RELEASE),
-        &fs::read_to_string(example).unwrap_or_default(),
-    );
+    for file in [PREPARE, PUBLISH] {
+        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("examples")
+            .join(Path::new(file).file_name().unwrap());
+        write(
+            &root.join(file),
+            &fs::read_to_string(example).unwrap_or_default(),
+        );
+    }
     check(root).success();
+}
+
+/// Two files, one queue: they never run at once, and publishing starts the
+/// next preparation.
+#[test]
+fn preparation_and_publishing_work_together() {
+    let tmp = repo("workflows = [\"prepare\", \"publish\"]");
+    let root = tmp.path();
+    generate(root);
+    let publish = read(root, PUBLISH);
+    let prepare = read(root, PREPARE);
+    let queue =
+        "concurrency:\n  group: trellis-release\n  queue: max\n  cancel-in-progress: false\n";
+    assert!(publish.contains(queue) && prepare.contains(queue));
+
+    let name = publish
+        .lines()
+        .find_map(|line| line.strip_prefix("name: "))
+        .unwrap();
+    assert!(prepare.contains(&format!("workflow_run:\n    workflows: [\"{name}\"]")));
+    // A failed, cancelled, or skipped publish run prepares nothing.
+    assert!(job(&prepare, "prepare").contains("github.event.workflow_run.conclusion == 'success'"));
+    // Nothing from the triggering run is checked out.
+    assert!(!prepare.contains("workflow_run.head"));
+    assert!(job(&prepare, "prepare").contains("ref: \"main\""));
+}
+
+#[test]
+fn each_release_workflow_works_alone() {
+    let tmp = repo("workflows = [\"prepare\"]");
+    let root = tmp.path();
+    // Preparing a release does not run Gleam.
+    write(&root.join(".tool-versions"), "erlang 28.1\n");
+    generate(root);
+    assert!(!root.join(PUBLISH).exists());
+    let prepare = read(root, PREPARE);
+    assert!(!prepare.contains("workflow_run"), "{prepare}");
+    assert!(!prepare.contains("HEXPM") && !prepare.contains("trellis publish"));
+
+    let tmp = repo("workflows = [\"publish\"]");
+    let root = tmp.path();
+    generate(root);
+    assert!(!root.join(PREPARE).exists());
+    let publish = read(root, PUBLISH);
+    assert!(!publish.contains("RELEASE_APP") && !publish.contains("trellis release pr"));
+}
+
+/// A trellis 1.10.0 configuration, hooks included, needs no edits.
+#[test]
+fn release_is_shorthand_for_prepare_and_publish() {
+    let hooks = "prepare_command = \"just prepare\"\n[tools.trellis.ci.qualify]\n\
+                 workflow = \"./.github/workflows/ci.yml\"";
+    let generated = |workflows: &str| {
+        let tmp = repo(&format!("workflows = {workflows}\n{hooks}"));
+        let root = tmp.path();
+        called(root, "ci.yml", &["ref"], false);
+        generate(root);
+        check(root).success();
+        [PR, PREPARE, PUBLISH].map(|file| fs::read_to_string(root.join(file)).ok())
+    };
+    let shorthand = generated("[\"pr\", \"release\"]");
+    assert!(shorthand.iter().all(Option::is_some));
+    assert_eq!(shorthand, generated("[\"pr\", \"prepare\", \"publish\"]"));
+    assert_eq!(generated("[\"release\", \"publish\"]")[1..], shorthand[1..]);
+}
+
+/// Left in place, the combined workflow would publish a second time.
+#[test]
+fn the_retired_combined_workflow_is_removed() {
+    let tmp = repo(ALL);
+    let root = tmp.path();
+    generate(root);
+    write(
+        &root.join(RETIRED),
+        "# Generated by `trellis ci generate`. Do not edit.\nname: Trellis release\n",
+    );
+    check(root)
+        .code(1)
+        .stdout(predicate::str::contains(RETIRED));
+    generate(root);
+    assert!(!root.join(RETIRED).exists());
+
+    write(&root.join(RETIRED), "name: mine\n");
+    check(root).success();
+    generate(root);
+    assert_eq!(read(root, RETIRED), "name: mine\n");
 }
