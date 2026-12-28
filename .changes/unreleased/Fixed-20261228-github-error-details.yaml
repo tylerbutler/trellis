@@ -1,5 +1,0 @@
-component: trellis
-kind: Fixed
-body: |-
-  **Failed GitHub API calls now say what GitHub rejected.** Trellis printed only the summary, such as `HTTP 422: Validation Failed`. It now adds the details that GitHub sends, such as `Release.tag_name: already_exists`.
-time: 2026-12-28T00:50:00-08:00
