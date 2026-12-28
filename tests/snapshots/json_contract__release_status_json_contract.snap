@@ -1,0 +1,16 @@
+---
+source: tests/json_contract.rs
+expression: "json_output(root, &[\"release\", \"status\", \"--json\"], true)"
+---
+{
+  "complete": false,
+  "outstanding": [
+    {
+      "missing": "tag",
+      "name": "lat_core",
+      "tag": "lat_core-v1.2.0",
+      "version": "1.2.0"
+    }
+  ],
+  "schema": "trellis.release_status/1"
+}

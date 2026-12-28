@@ -13,7 +13,7 @@ use crate::commands::version_override::Overrides;
 use crate::commands::{tag, version};
 use crate::git::{git_output, git_stdout, git_with_identity, ls_remote_commit};
 use crate::github::{GitHubClient, ReleasePr};
-use crate::json::{ReleaseOutcome, ReleasePrDocument};
+use crate::json::{MissingRelease, ReleaseOutcome, ReleasePrDocument, ReleaseStatusDocument};
 use crate::runner::CommandSpec;
 use crate::workspace::Workspace;
 use anyhow::{Context, Result, bail};
@@ -111,6 +111,60 @@ pub fn pr(workspace: &Workspace, options: &PrOptions) -> Result<bool> {
         }
     }
     Ok(true)
+}
+
+pub struct StatusOptions {
+    pub github_release: bool,
+    /// Report an incomplete release through the exit code.
+    pub check: bool,
+    pub json: bool,
+    pub github_output: bool,
+}
+
+/// `trellis release status` — whether everything the last release calls for
+/// exists. Read-only: it may fetch tag objects, but writes no ref.
+pub fn status(workspace: &Workspace, options: &StatusOptions) -> Result<bool> {
+    let github = options
+        .github_release
+        .then(|| GitHubClient::for_repo(&workspace.root))
+        .transpose()?;
+    let outstanding = tag::outstanding(workspace, github.as_ref())?;
+    let document = ReleaseStatusDocument {
+        schema: ReleaseStatusDocument::SCHEMA,
+        complete: outstanding.is_empty(),
+        outstanding,
+    };
+    if options.json {
+        println!("{}", serde_json::to_string_pretty(&document)?);
+    } else if options.github_output {
+        println!("complete={}", document.complete);
+        println!(
+            "outstanding={}",
+            serde_json::to_string(&document.outstanding)?
+        );
+    } else if document.complete {
+        crate::status!("every released version is tagged");
+    } else {
+        for entry in &document.outstanding {
+            let missing = match entry.missing {
+                MissingRelease::Tag => "needs tag",
+                MissingRelease::GithubRelease => "needs a GitHub Release for",
+                MissingRelease::Finalization => "needs finalization evidence for",
+                MissingRelease::SeriesTag => "has not moved",
+            };
+            println!(
+                "{}: {} {missing} {}",
+                crate::term::package(entry.name),
+                entry.version,
+                entry.tag
+            );
+        }
+        eprintln!(
+            "Rerun the failed release. If these versions shipped before trellis tagged them, \
+             run `trellis release bootstrap` with the flags your release uses."
+        );
+    }
+    Ok(document.complete || !options.check)
 }
 
 fn prepare(workspace: &Workspace, options: &PrOptions, base_commit: &str) -> Result<PrResult> {

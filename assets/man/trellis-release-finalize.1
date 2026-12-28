@@ -1,0 +1,50 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH trellis-release-finalize 1 "" trellis "Trellis Manual"
+.SH NAME
+trellis\-release\-finalize \- Tag published packages and keep finalization evidence on their GitHub Releases
+.SH SYNOPSIS
+\fBtrellis release finalize\fR [\fB\-C\fR|\fB\-\-directory\fR] [\fB\-\-color\fR] [\fB\-q\fR|\fB\-\-quiet\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-\-no\-update\-check\fR] [\fB\-h\fR|\fB\-\-help\fR] <\fB\-\-packages\fR> <\fB\-\-evidence\fR> 
+.SH DESCRIPTION
+Tag published packages and keep finalization evidence on their GitHub Releases
+.PP
+Attaches the files in <DIR>/<package>/ and a record of them, then publishes each release. Fails before the first tag if a package has no evidence or differs from the handoff.
+.SH OPTIONS
+.TP
+\fB\-C\fR, \fB\-\-directory\fR \fI<DIR>\fR
+Run as if started in this directory
+.TP
+\fB\-\-packages\fR \fI<JSON>\fR
+The `packages` value from `release handoff`
+.TP
+\fB\-\-color\fR \fI<WHEN>\fR [default: auto]
+When to color output. `auto` follows the terminal, `NO_COLOR`, and `CLICOLOR=0`; the other two override that detection
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto
+.IP \(bu 2
+always
+.IP \(bu 2
+never
+.RE
+.TP
+\fB\-\-evidence\fR \fI<DIR>\fR
+Directory with one subdirectory of files per package
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Suppress normal\-path output; JSON/report payloads and errors still print
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Trace every command trellis shells out to, on stderr
+.TP
+\fB\-\-no\-update\-check\fR
+Don\*(Aqt check whether a newer trellis release is available
+
+The check is also skipped in CI, when not attached to a terminal, and when `TRELLIS_NO_UPDATE_CHECK` or `DO_NOT_TRACK` is set.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)

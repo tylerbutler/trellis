@@ -118,11 +118,10 @@ stable promotion rolls up the target's archives and any new fragments.
 Review and merge each PR before publishing;
 never publish an unmerged candidate branch.
 
-The [Gleam/Hex workflow](/docs/ci/#the-release-pipeline) handles manual requests,
-pauses automatic preparation during this cycle, and publishes only the
-approved merge commit. It blocks new preparation until publication **and**
-tagging of the previous merged release succeed, then restores automatic stable
-preparation after a published promotion.
+The [generated release workflow](/docs/ci/#the-release-pipeline) handles manual
+requests, continues the cycle when new changes land, and publishes only the
+approved merge commit. It prepares nothing new until publication **and**
+tagging of the previous release succeed.
 
 ### Resuming a pending request
 
@@ -826,5 +825,5 @@ Trellis supports both; the difference is policy, not tooling:
 | Tag, then publish | Release PR merges → `tag create --push` → each pushed tag triggers a workflow running `publish --tag "$GITHUB_REF_NAME"`. |
 | Publish, then tag | Release PR merges → `publish --all-untagged` (one run, topologically ordered) → `tag create --push --github-release` records what shipped. |
 
-The [CI recipes](/docs/ci/#the-release-pipeline) provide a copyable
+[`trellis ci generate`](/docs/ci/#the-release-pipeline) writes a
 publish-then-tag workflow with candidate/promotion controls and recovery.

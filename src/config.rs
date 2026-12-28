@@ -53,6 +53,8 @@ pub struct ConfigFile {
     pub doctor: DoctorConfig,
     #[serde(default)]
     pub release: ReleaseConfig,
+    /// Workflows `trellis ci generate` maintains. Absent means none.
+    pub ci: Option<CiConfig>,
     /// Keys under `[tools.trellis]` that no field claimed. Collected rather
     /// than deserialized — see [`ConfigFile::from_document`].
     #[serde(skip)]
@@ -70,6 +72,162 @@ pub struct ReleaseConfig {
     pub auto_pre: bool,
     #[serde(default)]
     pub skip_unchanged: bool,
+}
+
+/// `[tools.trellis.ci]`: which GitHub Actions workflows trellis generates.
+/// Only choices live here; everything the workflows can derive, they derive.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct CiConfig {
+    pub workflows: Vec<CiWorkflow>,
+    /// The branch releases are prepared from and merged to.
+    #[serde(default = "default_ci_base")]
+    pub base: String,
+    /// Run by `release pr` after versions are applied and before the commit.
+    pub prepare_command: Option<String>,
+    pub qualify: Option<CiQualify>,
+    pub finalize: Option<CiFinalize>,
+}
+
+/// A local reusable workflow that must pass at the release commit before
+/// anything is published.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct CiQualify {
+    pub workflow: String,
+    #[serde(default)]
+    pub permissions: BTreeMap<String, String>,
+    /// Workspace-relative globs for the files it hands to the publish job.
+    /// Empty means it hands over nothing but its result.
+    #[serde(default)]
+    pub artifact_paths: Vec<String>,
+}
+
+/// A local reusable workflow that must pass after publishing and before
+/// tagging, and that returns evidence for each package.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct CiFinalize {
+    pub workflow: String,
+    #[serde(default)]
+    pub permissions: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CiWorkflow {
+    /// `doctor` and `changelog check` on every pull request.
+    Pr,
+    /// Release PR preparation, publishing, and tagging.
+    Release,
+}
+
+impl CiWorkflow {
+    pub const ALL: [CiWorkflow; 2] = [CiWorkflow::Pr, CiWorkflow::Release];
+
+    /// Repository-relative path of the generated file.
+    pub fn file(self) -> &'static str {
+        match self {
+            CiWorkflow::Pr => ".github/workflows/trellis-pr.yml",
+            CiWorkflow::Release => ".github/workflows/trellis-release.yml",
+        }
+    }
+}
+
+impl CiConfig {
+    /// Both strings are written into YAML and shell, so the accepted alphabet
+    /// is the one that needs no quoting in either.
+    fn validate(&self) -> Result<()> {
+        let plain = |text: &str| {
+            text.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+        };
+        if self.base.is_empty() || self.base.starts_with('-') || !plain(&self.base) {
+            bail!("`ci.base` `{}` is not a plain branch name", self.base);
+        }
+        if let Some(command) = &self.prepare_command
+            && (command.trim().is_empty()
+                || command.chars().any(char::is_control)
+                || command.contains("${{"))
+        {
+            bail!("`ci.prepare_command` must be one line of shell without `${{{{`");
+        }
+        let hooks = [
+            (
+                "qualify",
+                self.qualify.as_ref().map(|q| (&q.workflow, &q.permissions)),
+            ),
+            (
+                "finalize",
+                self.finalize
+                    .as_ref()
+                    .map(|f| (&f.workflow, &f.permissions)),
+            ),
+        ];
+        for (key, hook) in hooks {
+            let Some((workflow, permissions)) = hook else {
+                continue;
+            };
+            let name = workflow.strip_prefix("./.github/workflows/");
+            if !name.is_some_and(|name| {
+                plain(name)
+                    && !name.contains('/')
+                    && (name.ends_with(".yml") || name.ends_with(".yaml"))
+            }) {
+                bail!(
+                    "`ci.{key}.workflow` `{workflow}` must name a workflow in this repository, \
+                     e.g. `./.github/workflows/ci.yml`"
+                );
+            }
+            for (scope, access) in permissions {
+                if !CI_PERMISSIONS.contains(&(scope.as_str(), access.as_str())) {
+                    bail!(
+                        "`ci.{key}.permissions` cannot grant `{scope}: {access}`; it accepts {}",
+                        CI_PERMISSIONS
+                            .map(|(scope, access)| format!("`{scope}: {access}`"))
+                            .join(", ")
+                    );
+                }
+            }
+        }
+        for path in self.qualify.iter().flat_map(|q| &q.artifact_paths) {
+            if path.is_empty()
+                || !Path::new(path)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+                || globset::Glob::new(path).is_err()
+            {
+                bail!("`ci.qualify.artifact_paths` `{path}` must be a glob inside the workspace");
+            }
+        }
+        if !self.workflows.contains(&CiWorkflow::Release) {
+            for (key, set) in [
+                ("prepare_command", self.prepare_command.is_some()),
+                ("qualify", self.qualify.is_some()),
+                ("finalize", self.finalize.is_some()),
+            ] {
+                if set {
+                    bail!(
+                        "`ci.{key}` applies only to the `release` workflow; add it to \
+                         `ci.workflows`"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a called workflow may be granted beyond reading the repository.
+/// Nothing here can push, tag, or edit a release.
+const CI_PERMISSIONS: [(&str, &str); 3] = [
+    ("actions", "read"),
+    ("attestations", "write"),
+    ("id-token", "write"),
+];
+
+fn default_ci_base() -> String {
+    "main".to_string()
 }
 
 /// What a check that is a judgment call does about what it finds: fail the
@@ -732,6 +890,7 @@ impl ConfigFile {
             changelog: ChangelogConfig::default(),
             doctor: DoctorConfig::default(),
             release: ReleaseConfig::default(),
+            ci: None,
             unknown_keys: Vec::new(),
         }
     }
@@ -831,6 +990,9 @@ impl ConfigFile {
         }
         self.validate_adapter()?;
         self.reject_removed_keys()?;
+        if let Some(ci) = &self.ci {
+            ci.validate()?;
+        }
         if let Some(format) = &self.release.title_format {
             if !format.contains("{summary}") {
                 bail!(

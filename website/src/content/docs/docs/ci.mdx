@@ -6,10 +6,16 @@ description: GitHub Actions recipes for package test matrices, changelog checks,
 import { Code } from "@astrojs/starlight/components";
 import Callout from "../../../components/Callout.astro";
 import { TRELLIS_VERSION } from "../../../lib/version";
-import release_workflow from "../../../../../examples/gleam-hex-release.yml?raw";
+import release_example from "../../../../../examples/trellis-release.yml?raw";
+
+export const release_workflow = release_example.replace(
+  /TRELLIS_VERSION: .*/,
+  `TRELLIS_VERSION: "${TRELLIS_VERSION}"`,
+);
 
 Use trellis in GitHub Actions to select packages for tests, check changelog
-coverage, and prepare releases. Its CI commands emit matrices and output
+coverage, and prepare releases. To have trellis write the PR and release
+workflows, start with [generated workflows](#generated-workflows). Its CI commands emit matrices and output
 records that workflows can consume.
 
 ## Installing trellis
@@ -236,15 +242,76 @@ off each finding:
 
 The [payload is stable](/docs/json-output/); the `message` prose is not.
 
+## Generated workflows
+
+`trellis ci generate` writes the PR gate and the release pipeline for you.
+Choose the workflows in the workspace root:
+
+```toml title="gleam.toml"
+[tools.trellis.ci]
+workflows = ["pr", "release"]
+```
+
+```console
+$ trellis ci generate
+wrote .github/workflows/trellis-pr.yml
+wrote .github/workflows/trellis-release.yml
+```
+
+Commit the files. `trellis-pr.yml` runs [the PR gates](#pr-gates) and posts
+[the changelog comment](#the-changelog-comment). `trellis-release.yml` is
+[the release pipeline](#the-release-pipeline). Your build and test workflows
+stay yours.
+
+The files do not list packages, so adding one does not change them. Trellis
+derives the rest from the repository:
+
+| In the workflow | Comes from |
+| --- | --- |
+| Gleam, Erlang/OTP, and your other tools | Your [mise](https://mise.jdx.dev/) pins, in `mise.toml` or `.tool-versions` |
+| Your own steps | [`prepare_command`, `qualify`, and `finalize`](#extending-the-pipeline) |
+| The Hex publish step | Present when a package has the `hex` [lifecycle](/docs/configuration-reference/#release-lifecycle) |
+| The trellis version | Your mise pin, or else the trellis that generated the file |
+| The base branch | [`ci.base`](/docs/configuration-reference/#key_ci_base), `main` by default |
+
+### Tools
+
+The workflows install every tool with mise. To publish, pin `gleam` and
+`erlang`. If a dependency builds with rebar3, also pin `rebar`, because mise does
+not install it with Erlang. Jobs that do not run Gleam install only trellis.
+
+Pin trellis there too, and you have one version for your computer and for CI:
+
+```sh
+mise use "github:tylerbutler/trellis@<version>"
+```
+
+Use the version that generates the workflows, or a later one. Without a pin, the
+generated file sets `TRELLIS_VERSION`, and mise installs that version.
+
+### Keeping them current
+
+`trellis ci generate --check` writes nothing and exits `1` when a file is
+missing or out of date. The generated PR workflow runs it. `doctor` reports the
+same drift as a warning.
+
+Dependabot, Renovate, or ratchet can update the action pins and
+`TRELLIS_VERSION` in place. Those edits are not drift. Regenerating keeps your
+action pins and moves `TRELLIS_VERSION` to the trellis you run. To return to
+the default action pins, delete the file and generate it again.
+
+Trellis does not replace a file it did not generate unless you pass `--force`.
+If you remove a workflow from the configuration, the next run deletes its
+generated file.
+
 ## The release pipeline
 
-Use the [Gleam/Hex release workflow](https://github.com/tylerbutler/trellis/blob/main/examples/gleam-hex-release.yml)
-for automatic stable releases, manual candidates, and stable promotion.
-Copy it to `.github/workflows/gleam-hex-release.yml` in your Gleam workspace.
-It is an example for packages on Hex, not trellis's own Cargo release pipeline.
+A push to the base branch creates or updates one release PR from
+`release/pending`. Merging that PR publishes its exact merge commit, then tags
+it. The workflow then prepares the next release from the current base branch.
 
 <details>
-<summary>Copyable Gleam/Hex workflow</summary>
+<summary>Generated release workflow</summary>
 
 <Code lang="yaml" code={release_workflow} />
 
@@ -252,153 +319,263 @@ It is an example for packages on Hex, not trellis's own Cargo release pipeline.
 
 ### Setup
 
-- Pin `TRELLIS_VERSION` to a release that supports staged uploads with
-  [`publish --report`](/docs/publishing/#hex-publish-reports); do not use `latest`.
-  For an unreleased change, use a [reviewed source snapshot](#optional-source-installation).
-  The example also pins Gleam and Erlang/OTP; change those pins to
-  versions supported by your packages and report mode.
-- Install a GitHub App on the workspace repository with **Contents**,
-  **Pull requests**, and **Commit statuses** read/write permissions. Store its
-  ID and private key as `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`.
-  Preparation uses the App token so its branch push and PR creation trigger
-  ordinary validation workflows; the default Actions token does not.
-- Store a Hex API key that can publish and read staged uploads for the workspace's packages as
-  `HEXPM_API_KEY`. The workflow exposes it only to the merge publication step.
-  The workflow token needs `contents: write`, `pull-requests: read`, and
-  `statuses: write` for tags, releases, merge checks, and publication status.
-- Protect `main` with your normal required checks and reviews, including for
-  `release/pending`. Restrict who can push that release branch and dispatch
-  releases. Treat a merge from that same-repository branch as permission to
-  publish; a matching branch name on a fork is not trusted.
-- Keep `main` and `release/pending` as shown, or change **all** branch checks,
-  triggers, and command arguments together. Do not add a separate tag-triggered
-  publishing workflow for this flow.
+- Install a GitHub App on the repository with **Contents** and
+  **Pull requests** read/write permissions. Store its ID and private key as
+  the secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY`. A PR opened with
+  the default Actions token does not trigger your other workflows; one opened
+  with the App token does.
+- For Hex packages, store a key that can publish and read staged uploads as
+  `HEXPM_API_KEY`. Only the publish step receives it. Pin a Gleam version that
+  [`publish --report`](/docs/publishing/#hex-publish-reports) supports.
+- Protect the base branch, and restrict who can push `release/pending`. Merging
+  a PR from that branch is permission to publish. A branch with the same name
+  on a fork is ignored.
+- Remove other workflows that publish or tag releases, including
+  tag-triggered ones.
 
-<a id="installing-the-fixed-trellis"></a>
+### Extending the pipeline
 
-### Optional source installation
+Three settings add your own steps at fixed points. Trellis still decides what
+is released, publishes it, tags it, and knows when it is done.
 
-To use an unreleased change, leave `TRELLIS_VERSION` unset and check a reviewed
-source snapshot into your Gleam repository at `.github/trellis`. Copy it from
-the reviewed checkout:
+| Setting | Runs | It can | If it fails |
+| --- | --- | --- | --- |
+| [`prepare_command`](#files-in-the-release-pr) | After versions change, before the release commit | Add files to the release PR | The branch and PR stay as they were |
+| [`qualify`](#checks-and-files-before-publishing) | At the merge commit, before publishing | Block the release, and hand over built files | Nothing is published |
+| [`finalize`](#verification-and-signing-after-publishing) | After publishing, before tagging | Verify or sign what was published | Nothing is tagged, and no new release is prepared |
 
-```sh
-TRELLIS_SOURCE=/path/to/reviewed/trellis-checkout
-mkdir -p .github/trellis
-cp "$TRELLIS_SOURCE/Cargo.toml" "$TRELLIS_SOURCE/Cargo.lock" \
-  "$TRELLIS_SOURCE/build.rs" "$TRELLIS_SOURCE/LICENSE" .github/trellis/
-cp -R "$TRELLIS_SOURCE/src" .github/trellis/
+`qualify` and `finalize` name reusable workflows in the same repository. They
+receive **no secrets**, and read access to the repository. Use `permissions` to
+add any of `id-token: write`, `attestations: write`, and `actions: read`.
+Nothing else is accepted, so a called workflow cannot push, tag, or edit a
+release.
+
+`trellis ci generate` checks that a called workflow declares the inputs and
+outputs below. It cannot check that your jobs use them, so pass
+`ref: ${{ inputs.ref }}` to every `actions/checkout` step.
+
+#### Files in the release PR
+
+```toml title="gleam.toml"
+[tools.trellis.ci]
+workflows = ["pr", "release"]
+prepare_command = "just prepare-release"
 ```
 
-Record the source revision and keep the snapshot and lockfile together.
-The current install target needs no website, man pages, tests, or build output.
-When updating the snapshot, check its `include_str!`/`include_bytes!` paths
-and copy any required build assets at the same relative paths.
+This is [`release pr --prepare-command`](/docs/publishing/#generating-and-validating-release-files).
+It also runs when nothing else in a pending PR has changed, so make it safe to
+repeat. It can change any file that is not ignored, except package versions and
+workspace members. All the tools you pin with mise are installed first.
 
-The workflow checks out the approved merge for publication, or current `main`
-for preparation, before installing. It builds the checked-in snapshot with
-Rust 1.94.1 and `cargo install --locked`. Both `CARGO_TARGET_DIR` and the
-installation root are under `RUNNER_TEMP`, not the source tree, so build
-artifacts cannot break `release pr`'s clean-tree check. Source installation
-fails if the snapshot is absent or cannot compile; it never silently falls
-back to an older binary.
+The command does not receive the App token in its environment. It does run in
+the job that holds the token, and git can push from that checkout, so treat it
+as trusted code. It runs from the base branch, never from a pull request.
 
-To return to prebuilt binaries, set `TRELLIS_VERSION` to a release that
-includes the changes you need.
+#### Checks and files before publishing
+
+```toml title="gleam.toml"
+[tools.trellis.ci.qualify]
+workflow = "./.github/workflows/ci.yml"
+```
+
+The workflow must accept a string input `ref`, the commit to check:
+
+```yaml title=".github/workflows/ci.yml"
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+```
+
+To publish files that it builds, such as native libraries, list them:
+
+```toml title="gleam.toml"
+[tools.trellis.ci.qualify]
+workflow = "./.github/workflows/ci.yml"
+artifact_paths = [
+  "priv/native/x86_64-linux-gnu/lib.so",
+  "priv/native/aarch64-apple-darwin/lib.dylib",
+]
+```
+
+Put the files at those paths in one job, then pack and upload them. Return the
+artifact's ID and digest as the workflow outputs `artifact_id` and
+`artifact_digest`:
+
+```yaml
+- run: trellis ci pack "$RUNNER_TEMP/release"
+- id: upload
+  uses: actions/upload-artifact@v7
+  with:
+    name: release
+    path: ${{ runner.temp }}/release
+# Job outputs: steps.upload.outputs.artifact-id and artifact-digest
+```
+
+`ci pack` records the commit and the SHA-256 of every file. Before it
+publishes, the release workflow checks the artifact's digest, and
+`trellis ci unpack` refuses the files if any of these is true:
+
+- They were built from a different commit.
+- A file is missing, added, or changed since it was packed.
+- A path does not match `artifact_paths`, or an entry there matches no file.
+- A path is tracked, already exists, or goes through a symbolic link.
+
+So the published source is the release commit plus exactly the files you
+listed. List each file by name when all of them are required: a wildcard needs
+only one match.
+
+#### Verification and signing after publishing
+
+```toml title="gleam.toml"
+[tools.trellis.ci.finalize]
+workflow = "./.github/workflows/sign.yml"
+permissions = { id-token = "write" }
+```
+
+The workflow must accept two string inputs: `ref`, and `packages`, a JSON list
+of what was published:
+
+```json
+[{"name": "lat_core", "version": "1.3.0", "tag": "lat_core-v1.3.0", "sha256": "9f2c…"}]
+```
+
+`sha256` is the digest of the whole tarball as Hex reports it. It is absent for
+packages that are not published to Hex. Download that tarball, check it against
+the digest, and verify or sign it.
+
+Upload one artifact with a directory of evidence for each package, such as
+`lat_core/package.sigstore.json`, and return its `artifact_id` and
+`artifact_digest`. Every package needs at least one file.
+
+The release workflow then runs `trellis release finalize`. It attaches the files
+to each package's GitHub Release, with a `trellis-finalization.json` that
+records the commit, the package, and the evidence digests. Every releasable
+package therefore needs an `exact` tag.
+
+With `finalize` set, a tag and a GitHub Release no longer complete a release.
+[`release status --github-release`](#when-a-release-is-complete) also requires
+that record and every file it lists. A failed, cancelled, or skipped `finalize`
+job leaves the release incomplete, and so does a tag that someone creates by
+hand. Releases tagged before you added the setting are not affected.
+
+### Candidates and manual requests
+
+Run the workflow by hand from the base branch to choose versions. For a first
+candidate, enter `rc` in `pre` and targets such as `lat_core=1.3.0` in `set`,
+one per line. Use `bump` for `package=major|minor|patch`. To promote, enter
+`none` in `pre`.
+
+A pending request survives later pushes. Automatic runs use
+`--resume --auto-pre --skip-unchanged`: they refresh the PR with new fragments,
+keep its explicit targets and candidate mode, and never promote a candidate.
+After a candidate merges, new changes produce the next candidate. See the
+[candidate lifecycle](/docs/publishing/#candidates-and-promotion).
+
+If a manual run fails before it creates a PR, trellis keeps no record of the
+request. Run it again. If an automatic run created a PR in the meantime, your
+explicit inputs replace its choices.
+
+### When a release is complete
+
+`trellis release status` reports released versions that lack a tag on origin:
+
+```console
+$ trellis release status --github-release
+lat_core: 1.3.0 needs tag lat_core-v1.3.0
+```
+
+A version counts as released once `version apply` has written its section in
+`.changes/<package>/`. A package you have just added is not reported. With
+`--github-release`, each exact tag also needs a published GitHub Release. A
+series tag must name this version or a newer one. `--check` exits `1` when
+anything is missing. With [`finalize`](#verification-and-signing-after-publishing),
+the GitHub Release must also hold its evidence.
+
+The workflow tags only after publishing succeeds, so a missing tag means that
+the last release did not finish. No new release is prepared until it does. The
+push run for a release merge normally ends with this notice while the merge
+run publishes.
+
+Keep `exact` in [`package_tags`](/docs/configuration-reference/#tags) for
+packages that ship candidates. A prerelease moves no series tag, so without an
+exact tag trellis cannot tell whether that candidate finished.
+
+### Recovery
+
+Use **Re-run failed jobs** on the failed **merge** run. It uses the same merge
+commit even when the base branch has moved on, and keeps the files and evidence
+that earlier jobs produced. Versions already on Hex and tags already on origin
+are skipped, and a rerun of a finished release publishes and tags nothing.
+
+When uploads need approval, the publish step exits `1`. Approve them on Hex,
+then rerun with the same key. On exit `3`, check Hex and the job log first.
+
+**Re-run all jobs** also works, but builds and signs again. Files already on Hex
+do not change, and `finalize` receives the digests of the original upload. If a
+draft GitHub Release already holds evidence with other contents, trellis stops
+instead of replacing it. Delete that draft if you want to keep the new evidence.
+
+#### When a rerun cannot succeed
+
+A rerun uses the workflow and the trellis version from the original run. A fix
+on the base branch, or a newer trellis, does not change it. If the workflow or
+that trellis version caused the failure, finish the release by hand.
+
+Install a trellis version that has the fix, and use a clean checkout of the
+release PR's merge commit. First, check that every package version is on Hex. If
+one is missing, publish it from this checkout with
+`trellis publish --all-untagged`. If you use `artifact_paths`, run
+`trellis ci unpack` on the qualified files before you publish.
+
+Then create the tags and GitHub Releases:
+
+```sh
+git fetch origin
+git switch --detach <merge-commit>
+trellis release status --github-release
+trellis tag create --github-release --dry-run
+trellis tag create --github-release
+```
+
+This pushes the missing tags and publishes the missing GitHub Releases. It uses
+`GITHUB_TOKEN`, or your `gh` login. Tags that already exist do not move, except
+for series tags.
+
+With [`ci.finalize`](#verification-and-signing-after-publishing), do not use `tag create`,
+because it does not attach the evidence. Download the artifact of the `finalize`
+job from the failed run, extract it, and give trellis that directory:
+
+```sh
+trellis release finalize \
+  --packages "$(trellis release handoff | jq -c .packages)" \
+  --evidence <directory>
+```
+
+Run `trellis release status --github-release --check` to confirm that the
+release is complete. Then put the fix on the base branch, for example a newer
+trellis version. That push can prepare the next release.
 
 ### Adopting existing releases
 
-If the repository already has merged release PRs from `release/pending`, the
-latest one must have a successful `trellis/release` commit status before the
-example prepares another release. During adoption, verify that **every**
-package at that PR's merge commit is published as required, and that its tags
-and GitHub releases are complete. Only then record success on that exact commit:
+If trellis already wrote a changelog section for a current version that has no
+tag, the workflow reports that release as incomplete. Check that every version
+was published, check out the commit that released them, and create the missing
+tags once:
 
 ```sh
-# Set RELEASE_SHA to the verified historical release PR's merge commit.
-gh api --method POST "repos/OWNER/REPO/statuses/$RELEASE_SHA" \
-  -f context=trellis/release -f state=success \
-  -f description='Historical publication and tagging verified'
+trellis release bootstrap --push --github-release
 ```
-
-Never mark an unknown or partial release successful. Recover it at its approved
-merge commit first, not at current `main`. With no historical matching release
-PR, there is no adoption status to seed.
-
-### Dispatch and ownership
-
-Select **main** in the Actions **Run workflow** menu. For the first candidate,
-enter `rc` in `pre` and targets such as `lat_core=1.3.0` in `set`, one per line.
-This starts `lat_core` at `1.3.0-rc.0`.
-Use `bump` for repeatable `package=major|minor|patch` overrides instead.
-The inputs are passed as argument arrays; they are not shell commands.
-After that candidate merges and publication succeeds, dispatch `pre: rc`
-again for the next candidate, or `pre: none` for stable promotion. See the
-[candidate lifecycle](/docs/publishing/#candidates-and-promotion).
-
-All preparation and publication runs share `trellis-release` concurrency with
-`queue: max` and no in-progress cancellation. GitHub permits up to 100 pending
-runs; further runs are canceled. Queue order follows when runs begin waiting,
-not dispatch order. Dispatch the next candidate only after the previous one
-has merged and published; a queue is not a sequence of version requests.
-External callers of `release pr` must follow the same ownership policy.
-
-Automatic pushes refresh ordinary stable release PRs. They pause when a pending
-PR contains a prerelease, when releasable manifests on `main` contain
-prereleases, or when a manual request owns preparation. Manual requests write a
-durable `trellis/release_request` pending status on their base commit **before**
-running `release pr`. That reservation protects even a stable promotion PR and
-the failure window before a PR exists; later unrelated pushes do not erase it.
-It stays in force until a subsequent release PR merges, or a successful manual
-no-op clears it. Fix a failed manual request and rerun or dispatch it again.
-To abandon it, close its pending PR and explicitly clear its reservation status
-on the recorded base commit; do not silently hand an unfinished request to
-automatic preparation.
-
-The ownership check scans commit statuses back through the latest merged
-release. Before the first matching release PR, it scans main's full history;
-large repositories can hit GitHub's API rate limit. Such an API failure stops
-preparation rather than bypassing ownership. In a large repository with no
-matching release PR, dispatch the first stable release manually with empty
-inputs. Once that PR merges and publishes, later automatic scans stop at its
-merge commit.
-
-### Publication and recovery
-
-Only a merged `release/pending` PR targeting `main` from the same repository
-publishes. The workflow checks out its immutable `merge_commit_sha`, writes
-`trellis/release: pending`, and runs:
-
-```sh
-trellis publish --all-untagged --report "$RUNNER_TEMP/trellis-publish-$GITHUB_RUN_ATTEMPT.json"
-trellis tag create --push --github-release
-```
-
-The workflow tags only on exit `0` from `publish`. On exit `1`, the job
-stops with a failed step so you can rerun it, but `trellis/release` stays
-pending. Approve the staged uploads on Hex, then rerun the **merge-event**
-workflow with the same Hex key. Repeat if another package needs approval.
-On exit `3`, check Hex and the job log before retrying.
-
-Success means **both** commands completed. Failure leaves a failed or pending
-status, never a successful fallback. Before preparing another release, the
-workflow finds the most recently merged release PR and requires that commit's
-`trellis/release` status to be `success`. Missing status also blocks, including
-the window before the merge-triggered run starts.
-
-Recover by rerunning the failed **merge-event** workflow, not by dispatching a
-new version. Its checkout remains the same approved merge commit even if
-`main` has advanced. Hex checks skip already-published versions; tagging
-reconciles existing remote tags and skips existing GitHub releases. Completed
-old publication runs skip publication and tagging, so they cannot move series
-tags backward. They still retry gated preparation from **current** `main`;
-rerunning also recovers an App-token, checkout, or preparation failure that
-happened after publication succeeded.
-
-After successful publication, the same serialized run checks out **current**
-`main` and rechecks the preparation gates. A candidate keeps automatic
-preparation paused. A published stable promotion restores it immediately,
-without needing an unrelated push.
 
 The [tag-then-publish alternative](/docs/publishing/#tag-before-or-after-publishing) remains
 supported for stable-only pipelines. It needs immutable exact package tags;
@@ -437,11 +614,12 @@ keep package-specific upload and finalization in custom tagging jobs, then
 call `phase: complete` with the actual `publication_result`, `tagging_result`,
 and required job results. Default `phase: publish` uses the unscoped tag
 command; it does not finalize drafts. Use a trellis build containing the asset
-controls, through a released pin or a [reviewed source snapshot](#optional-source-installation).
+controls.
 
 Qualification jobs receive neither publication nor App secrets. Their workflow
 code and package proofs remain trusted repository configuration. Recover by
 rerunning **all jobs of the original merge-event run**: artifacts are bound to
 the run attempt, so reusing a successful job from an earlier attempt is refused.
-Keep the [historical completion-marker migration](#adopting-existing-releases)
-for releases that predate these gates.
+The coordinator records completion as a `trellis/release` commit status, not
+from tags. For a release that predates these gates, verify that every package
+was published and tagged, then set that status to `success` on its merge commit.

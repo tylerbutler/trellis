@@ -1,0 +1,163 @@
+name: Trellis release
+
+# A push to the base branch prepares the release PR. Merging that PR publishes
+# its exact merge commit and then tags it. To recover, fix the cause and rerun
+# the failed jobs: finished work is skipped, and no new release is prepared
+# until the last one is complete.
+
+on:
+  push:
+    branches: [%BASE%]
+  pull_request:
+    types: [closed]
+    branches: [%BASE%]
+  workflow_dispatch:
+    inputs:
+      pre:
+        description: "Prerelease label (rc), promotion (none), or empty to keep the current mode"
+        type: string
+        default: ""
+      set:
+        description: "Exact targets, one package=version per line"
+        type: string
+        default: ""
+      bump:
+        description: "Bumps, one package=major|minor|patch per line"
+        type: string
+        default: ""
+
+concurrency:
+  group: trellis-release
+  queue: max
+  cancel-in-progress: false
+
+permissions: {}
+
+%ENV%
+
+%DEFAULTS%
+
+jobs:
+%QUALIFY%
+
+  publish:
+%NEEDS_QUALIFY%
+    # Only a merged, same-repository release PR publishes.
+    if: >-
+      %MERGED%
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+%ARTIFACT_PERMISSION%
+    outputs:
+      complete: ${{ steps.status.outputs.complete }}
+%PACKAGES_OUTPUT%
+    steps:
+      - uses: %CHECKOUT%
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+%PUBLISH_TOOLS%
+
+      # A rerun of a finished release must not publish or move tags again.
+      - name: Check this release
+        id: status
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: trellis release status --github-release --github-output >> "$GITHUB_OUTPUT"
+
+%UNPACK%
+
+%PUBLISH%
+
+%HANDOFF%
+
+%FINALIZE%
+
+  tag:
+%TAG_CONDITION%
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tags and GitHub Releases
+%EVIDENCE_PERMISSION%
+    steps:
+      - uses: %CHECKOUT%
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+%TAG_TOOLS%
+
+%TAG%
+
+  prepare:
+    needs: [publish, tag]
+    if: >-
+      !cancelled() && (needs.tag.result == 'success'
+      || needs.publish.outputs.complete == 'true'
+      || github.event_name == 'push'
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/%BASE_REF%'))
+    runs-on: ubuntu-latest
+    permissions: {} # the App token does the writing
+    steps:
+      # A PR opened with the workflow token would not trigger its own checks.
+      - name: Create an App token
+        id: app
+        uses: %APP_TOKEN%
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # The branch, not the event's commit: a queued run must not prepare
+      # from a stale base.
+      - uses: %CHECKOUT%
+        with:
+          ref: %BASE%
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+%PREPARE_TOOLS%
+
+      - name: Check the previous release
+        id: status
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+        run: trellis release status --github-release --github-output >> "$GITHUB_OUTPUT"
+
+      # Expected on the push that merges a release PR: publication is still
+      # running, and prepares the next release itself. A person asking for a
+      # release gets an error instead.
+      - name: Wait for the previous release
+        if: steps.status.outputs.complete != 'true'
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          echo "::notice::The previous release is incomplete, so no release was prepared."
+          trellis release status --github-release
+          if [ "$MANUAL" = true ]; then exit 1; fi
+
+      - name: Create or update the release PR
+        if: steps.status.outputs.complete == 'true'
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          INPUT_PRE: ${{ inputs.pre }}
+          INPUT_SET: ${{ inputs.set }}
+          INPUT_BUMP: ${{ inputs.bump }}
+%PREPARE_ENV%
+        run: |
+          args=(--base %BASE% --branch release/pending --resume --auto-pre --skip-unchanged)
+          if [ -n "$INPUT_PRE" ]; then args+=(--pre "$INPUT_PRE"); fi
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            if [ -n "$line" ]; then args+=(--set "$line"); fi
+          done <<< "$INPUT_SET"
+          while IFS= read -r line; do
+            line="${line%$'\r'}"
+            if [ -n "$line" ]; then args+=(--bump "$line"); fi
+          done <<< "$INPUT_BUMP"
+%PREPARE_ARGUMENT%
+          trellis release pr "${args[@]}"

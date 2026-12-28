@@ -1,0 +1,7 @@
+component: ci
+kind: Added
+body: |-
+  **The generated release workflow can run your own steps at three points.** `prepare_command` adds files to the release PR. `qualify` must pass before publishing, and can hand over files such as native libraries through `ci pack` and `ci unpack`. `finalize` must pass before tagging, for example to sign what was published.
+
+    `qualify` and `finalize` are reusable workflows in your repository. They receive no secrets.
+time: 2026-12-28T00:10:00-08:00

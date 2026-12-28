@@ -174,6 +174,7 @@ fn inspect(root: &Path) -> Result<(Report, Option<String>)> {
         }
         check_changelogs(workspace, &mut report);
         check_fragments(workspace, &mut report);
+        check_ci_workflows(workspace, &mut report);
         if gleam {
             check_shared_dependencies(workspace, &mut report);
             check_tool_versions(workspace, &mut report);
@@ -243,6 +244,7 @@ pub fn run(root: &Path, options: &DoctorOptions) -> Result<bool> {
         checked.push("each releasable package's version is not behind its CHANGELOG".to_string());
         checked.push("unreleased changelog fragments parse and reference valid packages, kinds, and categories".to_string());
         checked.push("[tools.trellis] has no unrecognized keys".to_string());
+        checked.push("generated workflows match [tools.trellis.ci] (advisory)".to_string());
         if adapter_manifest.is_none() {
             checked.push("packages agree on the external dependencies they share".to_string());
             checked.push("gleam on PATH matches the .tool-versions pin (advisory)".to_string());
@@ -492,6 +494,33 @@ fn check_shared_dependencies(workspace: &Workspace, report: &mut Report) {
             Strictness::Error => Finding::error(Check::SharedDependency, message),
             _ => Finding::warning(Check::SharedDependency, message),
         });
+    }
+}
+
+/// Generated workflows match `[tools.trellis.ci]`. Drift is advisory here,
+/// since a developer's trellis may be newer than the one CI pins;
+/// `ci generate --check` is the gate. A table that cannot be rendered at all
+/// is an error.
+fn check_ci_workflows(workspace: &Workspace, report: &mut Report) {
+    match super::ci_generate::drift(workspace) {
+        Ok(drift) => {
+            for entry in drift {
+                report.push(
+                    Finding::warning(
+                        Check::CiWorkflow,
+                        format!(
+                            "{} is {}; run `trellis ci generate`",
+                            entry.file, entry.problem
+                        ),
+                    )
+                    .at(&entry.file),
+                );
+            }
+        }
+        Err(err) => report.push(Finding::error(
+            Check::CiWorkflow,
+            format!("cannot generate the configured workflows: {err:#}"),
+        )),
     }
 }
 

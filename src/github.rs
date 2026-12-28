@@ -236,6 +236,13 @@ impl GitHubClient {
         Ok(true)
     }
 
+    /// Whether a published, non-draft GitHub Release exists for `tag`.
+    pub fn release_published(&self, tag: &str) -> Result<bool> {
+        Ok(self
+            .find_release(tag)?
+            .is_some_and(|body| body["draft"].as_bool() != Some(true)))
+    }
+
     fn find_release(&self, tag: &str) -> Result<Option<serde_json::Value>> {
         let url = self.url(&format!("/releases/tags/{}", Self::query_value(tag)));
         let (status, body) = self.get(&url)?;

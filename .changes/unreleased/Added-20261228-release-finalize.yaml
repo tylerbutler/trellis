@@ -1,0 +1,7 @@
+component: release
+kind: Added
+body: |-
+  **`trellis release finalize` tags published packages and keeps signing evidence on their GitHub Releases.** It refuses to tag anything if a package has no evidence. `trellis release handoff` lists the packages to sign, with their SHA-256 digests from Hex.
+
+    With `ci.finalize` configured, `release status --github-release` reports a release as incomplete until its evidence is attached.
+time: 2026-12-28T00:10:01-08:00

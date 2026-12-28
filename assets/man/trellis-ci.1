@@ -50,3 +50,12 @@ Emit workspace facts as key=value lines for $GITHUB_OUTPUT
 .TP
 trellis\-ci\-tag\-package(1)
 Resolve a pushed tag (e.g. $GITHUB_REF_NAME) to its package name
+.TP
+trellis\-ci\-generate(1)
+Write the GitHub Actions workflows configured in [tools.trellis.ci]
+.TP
+trellis\-ci\-pack(1)
+Collect the files in `ci.qualify.artifact_paths` for the publish job
+.TP
+trellis\-ci\-unpack(1)
+Check a packed artifact and add its files to the checkout

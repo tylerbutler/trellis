@@ -1,5 +1,7 @@
 pub mod changelog;
 pub mod ci;
+pub mod ci_artifact;
+pub mod ci_generate;
 pub mod doctor;
 pub mod exec;
 pub mod generate;
@@ -11,6 +13,7 @@ pub mod lockfile;
 pub mod pin;
 pub mod publish;
 pub mod release;
+pub mod release_finalize;
 mod release_state;
 pub mod run;
 pub mod tag;

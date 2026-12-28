@@ -13,7 +13,7 @@ use crate::config::TagLevel;
 use crate::git::{git_output, git_stdout, git_with_identity};
 use crate::github::GitHubClient;
 use crate::gleam::GleamManifest;
-use crate::json::TagPlanDocument;
+use crate::json::{MissingRelease, OutstandingRelease, TagPlanDocument};
 use crate::workspace::{Member, Workspace};
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
@@ -658,7 +658,7 @@ fn reconcile_primary_latest(
     Ok(())
 }
 
-fn create_package_release(
+pub(super) fn create_package_release(
     workspace: &Workspace,
     dry_run: bool,
     options: &PackageReleaseOptions,
@@ -878,6 +878,136 @@ fn remote_package_series_tags(workspace: &Workspace) -> Result<HashMap<String, S
         git_stdout(&workspace.root, &args)?;
     }
     Ok(oids)
+}
+
+/// What the released versions in this checkout still lack: an exact tag or
+/// moving tag on origin, or, when `github` is given, a published GitHub
+/// Release. Empty means the last release finished.
+///
+/// Tags are the last thing a release writes, so nothing else has to record
+/// that one completed. Versions without a rendered changelog section were
+/// never released by trellis (a package that has just been added, say) and
+/// are not outstanding.
+///
+/// A moving tag already at a newer version is not outstanding either: this
+/// checkout is an older release, and moving the tag would take it backward.
+pub(super) fn outstanding<'a>(
+    workspace: &'a Workspace,
+    github: Option<&GitHubClient>,
+) -> Result<Vec<OutstandingRelease<'a>>> {
+    let released = |member: &Member| {
+        member.releasable()
+            && crate::changelog::has_version_section(workspace, &member.name, member.version())
+    };
+    let members: Vec<&Member> = workspace.members.iter().filter(|m| released(m)).collect();
+    if members.is_empty() {
+        return Ok(Vec::new());
+    }
+    let exact: Vec<(&Member, String)> = members
+        .iter()
+        .filter(|member| member.tags.contains(&TagLevel::Exact))
+        .map(|&member| {
+            let tag = workspace.config.exact_tag(&member.name, member.version());
+            (member, tag)
+        })
+        .collect();
+    let mut outstanding = Vec::new();
+    if !exact.is_empty() {
+        let names: Vec<&str> = exact.iter().map(|(_, tag)| tag.as_str()).collect();
+        let oids = remote_tag_oids(&workspace.root, &names)?;
+        for (member, tag) in exact {
+            let missing = if !oids.contains_key(&tag) {
+                MissingRelease::Tag
+            } else if let Some(github) = github
+                && !github.release_published(&tag)?
+            {
+                MissingRelease::GithubRelease
+            } else if let Some(github) = github
+                && !finalized(workspace, github, &tag)?
+            {
+                MissingRelease::Finalization
+            } else {
+                continue;
+            };
+            outstanding.push(OutstandingRelease {
+                name: &member.name,
+                version: member.version().to_string(),
+                tag,
+                missing,
+            });
+        }
+    }
+
+    let mut moving: Vec<(&Member, String, String)> = Vec::new();
+    for member in members {
+        let version = member.version();
+        for tag in workspace
+            .config
+            .series_tags(&member.name, version, &member.tags)
+        {
+            moving.push((member, version.to_string(), tag));
+        }
+    }
+    let mut oids = remote_package_series_tags(workspace)?;
+    if let Some((anchor, version, tags)) = repository_series_target(workspace)?
+        && released(&workspace.members[anchor])
+    {
+        oids.extend(reconcile_remote_repository_series_tag(workspace)?);
+        for tag in tags {
+            moving.push((&workspace.members[anchor], version.clone(), tag));
+        }
+    }
+    for (member, version, tag) in moving {
+        let current = semver::Version::parse(&version)?;
+        // An unreadable manifest at the tag means `tag create` moves it.
+        let reached = oids.get(&tag).is_some_and(|oid| {
+            manifest_version_at_revision(workspace, member, oid)
+                .ok()
+                .and_then(|version| semver::Version::parse(&version).ok())
+                .is_some_and(|tagged| tagged >= current)
+        });
+        if !reached {
+            outstanding.push(OutstandingRelease {
+                name: &member.name,
+                version,
+                tag,
+                missing: MissingRelease::SeriesTag,
+            });
+        }
+    }
+    Ok(outstanding)
+}
+
+/// Whether a tagged release has the evidence `ci.finalize` promises.
+///
+/// The configuration at the tag decides: releases made before the workspace
+/// adopted finalization have no evidence and never will.
+fn finalized(workspace: &Workspace, github: &GitHubClient, tag: &str) -> Result<bool> {
+    let configured =
+        |ci: Option<&crate::config::CiConfig>| ci.is_some_and(|c| c.finalize.is_some());
+    if !configured(workspace.config.ci.as_ref()) {
+        return Ok(true);
+    }
+    let root = &workspace.root;
+    let reference = format!("refs/tags/{tag}");
+    git_stdout(root, &["fetch", "--no-tags", "origin", &reference])
+        .with_context(|| format!("cannot read tag `{tag}` from origin"))?;
+    let revision = git_stdout(root, &["rev-parse", "FETCH_HEAD^{commit}"])?;
+    let revision = revision.trim();
+    let mut adopted = false;
+    for file in [crate::workspace::TRELLIS_TOML, "gleam.toml"] {
+        let output = git_output(root, &["show", &format!("{revision}:./{file}")])?;
+        if !output.status.success() {
+            continue;
+        }
+        let document: toml::Value = toml::from_str(std::str::from_utf8(&output.stdout)?)
+            .with_context(|| format!("cannot parse `{file}` at tag `{tag}`"))?;
+        adopted |= ["tools", "trellis", "ci", "finalize"]
+            .iter()
+            .try_fold(&document, |value, key| value.get(key))
+            .is_some();
+    }
+    Ok(!adopted || github.release_finalized(tag, revision)?)
 }
 
 /// An immutable tag: created once, fetched when origin already has it, and

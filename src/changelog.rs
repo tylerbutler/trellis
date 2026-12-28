@@ -286,6 +286,15 @@ fn versions_dir(workspace: &Workspace, package: &str) -> PathBuf {
         .join(package)
 }
 
+/// Whether trellis has rendered the changelog section of `version`: the mark a
+/// release leaves in the tree, and what separates a version being released
+/// from one a new package merely starts at.
+pub fn has_version_section(workspace: &Workspace, package: &str, version: &str) -> bool {
+    versions_dir(workspace, package)
+        .join(format!("v{version}.md"))
+        .is_file()
+}
+
 /// Read and validate every unreleased fragment: it must parse, name a
 /// releasable workspace member, use a configured kind, and have a body.
 pub fn load_fragments(workspace: &Workspace) -> Result<Fragments> {

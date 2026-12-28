@@ -232,6 +232,20 @@ fn ci_tag_package_json_contract_for_a_series_tag() {
     ));
 }
 
+#[test]
+fn release_status_json_contract() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    copy_fixture_to(root);
+    write(
+        &root.join(".changes/lat_core/v1.2.0.md"),
+        "## v1.2.0 - 2026-01-01\n",
+    );
+    init_repo(root);
+    let _origin = common::bare_origin(root);
+    insta::assert_json_snapshot!(json_output(root, &["release", "status", "--json"], true));
+}
+
 // ---- doctor --------------------------------------------------------------
 
 /// The passing shape: `ok` is true because warnings are advisory, so this also
