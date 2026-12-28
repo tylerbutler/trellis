@@ -2,19 +2,19 @@
 # Change [tools.trellis.ci] and regenerate instead. Updating a pinned action or
 # TRELLIS_VERSION in place is fine; `trellis ci generate --check` allows it.
 
-name: Trellis release
+name: Trellis prepare
 
-# A push to the base branch prepares the release PR. Merging that PR publishes
-# its exact merge commit and then tags it. To recover, fix the cause and rerun
-# the failed jobs: finished work is skipped, and no new release is prepared
-# until the last one is complete.
+# Creates or updates the release PR from the base branch. Nothing is prepared
+# until the previous release is complete.
 
 on:
   push:
     branches: ["main"]
-  pull_request:
-    types: [closed]
-    branches: ["main"]
+  # Publishing a release starts the next one.
+  workflow_run:
+    workflows: ["Trellis publish"]
+    types: [completed]
+    branches: [release/pending]
   workflow_dispatch:
     inputs:
       pre:
@@ -45,79 +45,12 @@ defaults:
     shell: bash
 
 jobs:
-  publish:
-    # Only a merged, same-repository release PR publishes.
-    if: >-
-      github.event_name == 'pull_request' && github.event.pull_request.merged
-      && github.event.pull_request.head.ref == 'release/pending'
-      && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      complete: ${{ steps.status.outputs.complete }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-          fetch-depth: 0
-
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
-
-      - name: Install trellis
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise use --global "github:tylerbutler/trellis@$TRELLIS_VERSION"
-
-      # A rerun of a finished release must not publish or move tags again.
-      - name: Check this release
-        id: status
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: trellis release status --github-release --github-output >> "$GITHUB_OUTPUT"
-
-      # Exit 1 means uploads await approval on Hex: approve them, then rerun.
-      - name: Publish to Hex
-        if: steps.status.outputs.complete != 'true'
-        env:
-          HEXPM_API_KEY: ${{ secrets.HEXPM_API_KEY }}
-        run: |
-          trellis publish --all-untagged \
-            --report "$RUNNER_TEMP/trellis-publish-$GITHUB_RUN_ATTEMPT.json"
-
-  tag:
-    needs: publish
-    if: needs.publish.outputs.complete != 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # tags and GitHub Releases
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.merge_commit_sha }}
-          fetch-depth: 0
-
-      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
-        with:
-          install: false
-
-      - name: Install trellis
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: mise use --global "github:tylerbutler/trellis@$TRELLIS_VERSION"
-
-      - name: Tag the published commit
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: trellis tag create --push --github-release
-
   prepare:
-    needs: [publish, tag]
     if: >-
-      !cancelled() && (needs.tag.result == 'success'
-      || needs.publish.outputs.complete == 'true'
-      || github.event_name == 'push'
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+      github.event_name == 'push'
+      || (github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success')
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions: {} # the App token does the writing
     steps:
@@ -154,9 +87,8 @@ jobs:
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
         run: trellis release status --github-release --github-output >> "$GITHUB_OUTPUT"
 
-      # Expected on the push that merges a release PR: publication is still
-      # running, and prepares the next release itself. A person asking for a
-      # release gets an error instead.
+      # Expected on the push that merges a release PR, which is not published
+      # yet. A person asking for a release gets an error instead.
       - name: Wait for the previous release
         if: steps.status.outputs.complete != 'true'
         env:

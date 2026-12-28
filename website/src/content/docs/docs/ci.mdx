@@ -6,12 +6,16 @@ description: GitHub Actions recipes for package test matrices, changelog checks,
 import { Code } from "@astrojs/starlight/components";
 import Callout from "../../../components/Callout.astro";
 import { TRELLIS_VERSION } from "../../../lib/version";
-import release_example from "../../../../../examples/trellis-release.yml?raw";
+import prepare_example from "../../../../../examples/trellis-prepare.yml?raw";
+import publish_example from "../../../../../examples/trellis-publish.yml?raw";
 
-export const release_workflow = release_example.replace(
-  /TRELLIS_VERSION: .*/,
-  `TRELLIS_VERSION: "${TRELLIS_VERSION}"`,
-);
+export const current = (example) =>
+  example.replace(
+    /TRELLIS_VERSION: .*/,
+    `TRELLIS_VERSION: "${TRELLIS_VERSION}"`,
+  );
+export const prepare_workflow = current(prepare_example);
+export const publish_workflow = current(publish_example);
 
 Use trellis in GitHub Actions to select packages for tests, check changelog
 coverage, and prepare releases. To have trellis write the PR and release
@@ -255,13 +259,14 @@ workflows = ["pr", "release"]
 ```console
 $ trellis ci generate
 wrote .github/workflows/trellis-pr.yml
-wrote .github/workflows/trellis-release.yml
+wrote .github/workflows/trellis-prepare.yml
+wrote .github/workflows/trellis-publish.yml
 ```
 
 Commit the files. `trellis-pr.yml` runs [the PR gates](#pr-gates) and posts
-[the changelog comment](#the-changelog-comment). `trellis-release.yml` is
-[the release pipeline](#the-release-pipeline). Your build and test workflows
-stay yours.
+[the changelog comment](#the-changelog-comment). `trellis-prepare.yml` and
+`trellis-publish.yml` are [the release pipeline](#the-release-pipeline). Your
+build and test workflows stay yours.
 
 The files do not list packages, so adding one does not change them. Trellis
 derives the rest from the repository:
@@ -304,18 +309,52 @@ Trellis does not replace a file it did not generate unless you pass `--force`.
 If you remove a workflow from the configuration, the next run deletes its
 generated file.
 
+Trellis 1.10.0 generated one `trellis-release.yml`. After you upgrade,
+`--check` fails until you run `trellis ci generate`, which replaces
+that file with `trellis-prepare.yml` and `trellis-publish.yml`. Your settings
+stay the same.
+
 ## The release pipeline
 
-A push to the base branch creates or updates one release PR from
-`release/pending`. Merging that PR publishes its exact merge commit, then tags
-it. The workflow then prepares the next release from the current base branch.
+Two workflows work together:
+
+- `trellis-prepare.yml` creates or updates one release PR from
+  `release/pending` when you push to the base branch.
+- `trellis-publish.yml` publishes the exact merge commit of that PR, then tags
+  it. When it succeeds, `trellis-prepare.yml` runs again for the next release.
+
+They share one queue, so they never run at the same time.
 
 <details>
-<summary>Generated release workflow</summary>
+<summary>Generated prepare workflow</summary>
 
-<Code lang="yaml" code={release_workflow} />
+<Code lang="yaml" code={prepare_workflow} />
 
 </details>
+
+<details>
+<summary>Generated publish workflow</summary>
+
+<Code lang="yaml" code={publish_workflow} />
+
+</details>
+
+GitHub starts one workflow after another only from the default branch. If
+`ci.base` is a different branch, also commit `trellis-prepare.yml` to the
+default branch. Otherwise, the next push to the base branch prepares the release.
+
+### Using one workflow
+
+`release` generates both workflows. List `prepare` or `publish` instead when
+something else does the other half.
+
+- **`prepare` with your own publisher:** the publisher must tag every version
+  and create its GitHub Release. Until it does,
+  [the release is incomplete](#when-a-release-is-complete) and no new one is
+  prepared. The next push then prepares it, or your publisher can start it with
+  `gh workflow run trellis-prepare.yml`.
+- **`publish` with your own preparation:** release PRs must come from
+  `release/pending` in the same repository.
 
 ### Setup
 
@@ -423,7 +462,7 @@ artifact's ID and digest as the workflow outputs `artifact_id` and
 ```
 
 `ci pack` records the commit and the SHA-256 of every file. Before it
-publishes, the release workflow checks the artifact's digest, and
+publishes, the publish workflow checks the artifact's digest, and
 `trellis ci unpack` refuses the files if any of these is true:
 
 - They were built from a different commit.
@@ -458,7 +497,7 @@ Upload one artifact with a directory of evidence for each package, such as
 `lat_core/package.sigstore.json`, and return its `artifact_id` and
 `artifact_digest`. Every package needs at least one file.
 
-The release workflow then runs `trellis release finalize`. It attaches the files
+The publish workflow then runs `trellis release finalize`. It attaches the files
 to each package's GitHub Release, with a `trellis-finalization.json` that
 records the commit, the package, and the evidence digests. Every releasable
 package therefore needs an `exact` tag.
@@ -471,7 +510,7 @@ hand. Releases tagged before you added the setting are not affected.
 
 ### Candidates and manual requests
 
-Run the workflow by hand from the base branch to choose versions. For a first
+Run the prepare workflow by hand from the base branch to choose versions. For a first
 candidate, enter `rc` in `pre` and targets such as `lat_core=1.3.0` in `set`,
 one per line. Use `bump` for `package=major|minor|patch`. To promote, enter
 `none` in `pre`.
@@ -504,8 +543,8 @@ the GitHub Release must also hold its evidence.
 
 The workflow tags only after publishing succeeds, so a missing tag means that
 the last release did not finish. No new release is prepared until it does. The
-push run for a release merge normally ends with this notice while the merge
-run publishes.
+prepare run for a release merge normally ends with this notice, and runs again
+after publishing.
 
 Keep `exact` in [`package_tags`](/docs/configuration-reference/#tags) for
 packages that ship candidates. A prerelease moves no series tag, so without an
@@ -513,7 +552,7 @@ exact tag trellis cannot tell whether that candidate finished.
 
 ### Recovery
 
-Use **Re-run failed jobs** on the failed **merge** run. It uses the same merge
+Use **Re-run failed jobs** on the failed **Trellis publish** run. It uses the same merge
 commit even when the base branch has moved on, and keeps the files and evidence
 that earlier jobs produced. Versions already on Hex and tags already on origin
 are skipped, and a rerun of a finished release publishes and tags nothing.

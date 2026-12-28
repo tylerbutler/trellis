@@ -1,0 +1,75 @@
+name: Trellis publish
+
+# Merging the release PR publishes its exact merge commit and then tags it. To
+# recover, fix the cause and rerun the failed jobs: finished work is skipped,
+# and no new release is prepared until this one is complete.
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [%BASE%]
+
+concurrency:
+  group: trellis-release
+  queue: max
+  cancel-in-progress: false
+
+permissions: {}
+
+%ENV%
+
+%DEFAULTS%
+
+jobs:
+%QUALIFY%
+
+  publish:
+%NEEDS_QUALIFY%
+    # Only a merged, same-repository release PR publishes.
+    if: >-
+      %MERGED%
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+%ARTIFACT_PERMISSION%
+    outputs:
+      complete: ${{ steps.status.outputs.complete }}
+%PACKAGES_OUTPUT%
+    steps:
+      - uses: %CHECKOUT%
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+%PUBLISH_TOOLS%
+
+      # A rerun of a finished release must not publish or move tags again.
+      - name: Check this release
+        id: status
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: trellis release status --github-release --github-output >> "$GITHUB_OUTPUT"
+
+%UNPACK%
+
+%PUBLISH%
+
+%HANDOFF%
+
+%FINALIZE%
+
+  tag:
+%TAG_CONDITION%
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # tags and GitHub Releases
+%EVIDENCE_PERMISSION%
+    steps:
+      - uses: %CHECKOUT%
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+
+%TAG_TOOLS%
+
+%TAG%

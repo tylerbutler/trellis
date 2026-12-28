@@ -25,7 +25,7 @@ impl Handoff {
         write(
             &root.join("gleam.toml"),
             "[tools.trellis]\nmembers = [\"packages/*\"]\n\n[tools.trellis.ci]\n\
-             workflows = [\"release\"]\n\n[tools.trellis.ci.qualify]\n\
+             workflows = [\"publish\"]\n\n[tools.trellis.ci.qualify]\n\
              workflow = \"./.github/workflows/ci.yml\"\n\
              artifact_paths = [\"packages/lat_core/priv/*/lib.so\", \
              \"packages/lat_core/priv/sbom.json\"]\n",
