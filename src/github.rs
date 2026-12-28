@@ -391,12 +391,39 @@ fn expect_status(
     Ok(body)
 }
 
-/// A one-line description of a failed API call: the status plus whatever
-/// `message` GitHub attached.
+/// A one-line description of a failed API call: the status, whatever `message`
+/// GitHub attached, and the entries in `errors` that say what it rejected.
 fn api_error(status: u16, body: &serde_json::Value) -> String {
-    match body["message"].as_str() {
-        Some(message) => format!("HTTP {status}: {message}"),
-        None => format!("HTTP {status}"),
+    let mut description = format!("HTTP {status}");
+    if let Some(message) = body["message"].as_str() {
+        description.push_str(&format!(": {message}"));
+    }
+    let details: Vec<String> = body["errors"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(api_error_detail)
+        .collect();
+    if !details.is_empty() {
+        description.push_str(&format!(" ({})", details.join("; ")));
+    }
+    description
+}
+
+/// One entry of `errors`: plain text, or `Resource.field: reason`.
+fn api_error_detail(error: &serde_json::Value) -> Option<String> {
+    if let Some(text) = error.as_str() {
+        return Some(text.to_string());
+    }
+    let place: Vec<&str> = ["resource", "field"]
+        .into_iter()
+        .filter_map(|key| error[key].as_str())
+        .collect();
+    let reason = error["message"].as_str().or_else(|| error["code"].as_str());
+    match (place.join("."), reason) {
+        (place, Some(reason)) if place.is_empty() => Some(reason.to_string()),
+        (place, Some(reason)) => Some(format!("{place}: {reason}")),
+        (place, None) => (!place.is_empty()).then_some(place),
     }
 }
 
@@ -480,7 +507,36 @@ pub fn parse_remote_url(url: &str) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_remote_url;
+    use super::{api_error, parse_remote_url};
+    use serde_json::json;
+
+    #[test]
+    fn api_errors_name_the_rejected_fields() {
+        let body = json!({
+            "message": "Validation Failed",
+            "errors": [
+                {"resource": "Release", "code": "custom", "field": "target_commitish",
+                 "message": "target_commitish is invalid"},
+                {"resource": "Release", "code": "already_exists", "field": "tag_name"},
+                "plain text",
+                {},
+            ],
+        });
+        assert_eq!(
+            api_error(422, &body),
+            "HTTP 422: Validation Failed (Release.target_commitish: target_commitish is invalid; \
+             Release.tag_name: already_exists; plain text)"
+        );
+    }
+
+    #[test]
+    fn api_errors_without_details_stay_short() {
+        for errors in [json!(null), json!([]), json!([{}])] {
+            let body = json!({"message": "Not Found", "errors": errors});
+            assert_eq!(api_error(404, &body), "HTTP 404: Not Found");
+        }
+        assert_eq!(api_error(500, &json!({})), "HTTP 500");
+    }
 
     fn owner_repo(url: &str) -> (String, String) {
         parse_remote_url(url).unwrap()
