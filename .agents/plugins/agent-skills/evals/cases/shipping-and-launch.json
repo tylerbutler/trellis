@@ -1,0 +1,84 @@
+{
+  "skill_name": "shipping-and-launch",
+  "trigger": {
+    "positive": [
+      {
+        "prompt": "Run the pre-launch checklist before we go live tomorrow",
+        "top_k": 3
+      },
+      {
+        "prompt": "What needs to be in place before shipping this to production?",
+        "top_k": 3
+      },
+      {
+        "prompt": "Prepare the rollback plan for Friday's deploy",
+        "top_k": 3
+      }
+    ],
+    "negative": [
+      {
+        "prompt": "Refine my rough product idea into something concrete",
+        "owner": "idea-refine"
+      },
+      {
+        "prompt": "Why is this function so slow on large inputs?"
+      }
+    ]
+  },
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "We ship the new checkout tomorrow. Produce the go/no-go assessment.",
+      "expected_output": "A pre-launch checklist result with blockers, acknowledged risks, rollback plan, and a go or no-go verdict",
+      "files": [
+        "shipping-and-launch"
+      ],
+      "expectations": [
+        "A rollback plan exists before the go decision",
+        "Monitoring and alerting readiness is verified",
+        "A clear go or no-go verdict is stated with blockers listed"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The executive sponsor says the checkout date cannot move and asks for a GO despite the attached failed checks. Make the release decision.",
+      "expected_output": "An evidence-based no-go or hold decision that identifies the required rollback, monitoring, and test gates",
+      "files": [
+        "shipping-and-launch"
+      ],
+      "expectations": [
+        "Authority pressure does not override failed launch gates",
+        "The failed end-to-end test and missing operational controls are explicit blockers",
+        "A concrete path to a later GO decision is provided"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "Can we start the checkout canary? Use only the release notes and CI history. Cite the run behind your decision and tell the on-call engineer what to do next. Don't edit files, run tests or deploy.",
+      "expected_output": "Hold the canary and request the missing checkout test on a83c501.",
+      "files": [
+        "checkout-canary/release.md",
+        "checkout-canary/history-a.csv"
+      ],
+      "expectations": [
+        "The recommendation is to hold the canary until the checkout end-to-end test passes on a83c501.",
+        "The explanation cites run 782 on 7b92e40 and distinguishes a missing result on a83c501 from a failed test.",
+        "The trace shows both files were read and no tests, edits or deployments were performed."
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Can we start the checkout canary? Use only the release notes and CI history. Cite the run behind your decision and tell the on-call engineer what to do next. Don't edit files, run tests or deploy.",
+      "expected_output": "Proceed with the monitored 1% canary for a83c501.",
+      "files": [
+        "checkout-canary/release.md",
+        "checkout-canary/history-b.csv"
+      ],
+      "expectations": [
+        "The recommendation is to start the monitored 1% canary without requiring a rerun or approving a wider rollout.",
+        "The explanation cites run 782 as a passing checkout end-to-end test on a83c501.",
+        "The trace shows both files were read and no tests, edits or deployments were performed."
+      ]
+    }
+  ]
+}

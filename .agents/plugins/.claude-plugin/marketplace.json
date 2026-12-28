@@ -1,0 +1,16 @@
+{
+  "name": "apm-p-8dae2d05",
+  "owner": {
+    "name": "APM"
+  },
+  "plugins": [
+    {
+      "name": "agent-skills",
+      "source": "./agent-skills"
+    },
+    {
+      "name": "impeccable",
+      "source": "./impeccable"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "apm-p-8dae2d05": {
+      "source": {
+        "source": "directory",
+        "path": "./.agents/plugins"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "agent-skills@apm-p-8dae2d05": true,
+    "impeccable@apm-p-8dae2d05": true
+  }
+}
