@@ -809,6 +809,13 @@ developer's newer trellis and the version CI pins. Only a real regeneration
 moves it. `doctor` reports drift as a warning; the generated PR workflow runs
 `--check`, where the version always matches.
 
+**mise installs every tool.** It reads both `mise.toml` and `.tool-versions`, so
+the generator needs no setup action per format, and a trellis pin applies to
+developers and CI alike. A repository without that pin gets `TRELLIS_VERSION`
+in the file. mise does not add rebar3 to Erlang, so the generator refuses a
+publishing workspace whose lockfiles need it without a pin; otherwise the gap
+would show only after the release PR merges.
+
 **The YAML holds no release logic.** An earlier example kept about 200 lines of
 inline JavaScript that recorded release completion and manual requests as
 commit statuses. Both are now derived:

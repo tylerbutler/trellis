@@ -11,8 +11,7 @@ concurrency:
 
 permissions: {}
 
-env:
-  TRELLIS_VERSION: "%VERSION%"
+%ENV%
 
 %DEFAULTS%
 
@@ -29,9 +28,7 @@ jobs:
           fetch-depth: 0 # the changelog check compares against the base commit
           persist-credentials: false
 
-%TOOLCHAIN%
-
-%INSTALL%
+%TOOLS%
 
       - name: Check the workspace
         run: trellis doctor --format github

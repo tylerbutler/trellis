@@ -33,8 +33,7 @@ concurrency:
 
 permissions: {}
 
-env:
-  TRELLIS_VERSION: "%VERSION%"
+%ENV%
 
 %DEFAULTS%
 
@@ -59,9 +58,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
 
-%TOOLCHAIN%
-
-%INSTALL%
+%PUBLISH_TOOLS%
 
       # A rerun of a finished release must not publish or move tags again.
       - name: Check this release
@@ -90,7 +87,7 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
 
-%INSTALL%
+%TAG_TOOLS%
 
 %TAG%
 
@@ -122,9 +119,7 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
 
-%PREPARE_TOOLCHAIN%
-
-%INSTALL%
+%PREPARE_TOOLS%
 
       - name: Check the previous release
         id: status

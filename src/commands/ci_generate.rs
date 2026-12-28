@@ -1,8 +1,8 @@
 //! `trellis ci generate` — write the GitHub Actions workflows a workspace
 //! asks for in `[tools.trellis.ci]`, and detect when they have drifted.
 //!
-//! Everything derivable is derived: the toolchain from the repository's own
-//! version pins, whether there is a publish step from package lifecycles.
+//! Everything derivable is derived: the tools from the repository's own mise
+//! pins, whether there is a publish step from package lifecycles.
 //! Package lists are never written, so adding a package is not drift.
 //!
 //! Action pins and `TRELLIS_VERSION` belong to the file, not the template.
@@ -12,9 +12,9 @@
 use crate::config::{CiConfig, CiWorkflow, TagLevel};
 use crate::git;
 use crate::manifest::{self, Format};
-use crate::workspace::Workspace;
+use crate::workspace::{Member, Workspace};
 use anyhow::{Context, Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The first line of every generated file, and the proof that it is ours to
@@ -26,7 +26,6 @@ const HEADER_REST: &str = "\
 ";
 
 const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
-const SETUP_BEAM: &str = "erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1";
 const MISE: &str = "jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1";
 const APP_TOKEN: &str =
     "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0";
@@ -41,10 +40,14 @@ github.event_name == 'pull_request' && github.event.pull_request.merged
       && github.event.pull_request.head.ref == 'release/pending'
       && github.event.pull_request.head.repo.full_name == github.repository";
 
+const TRELLIS_ENV: &str = "env:\n  TRELLIS_VERSION: \"%VERSION%\"";
+
+/// For a repository that does not pin trellis itself. The global configuration
+/// leaves the checkout clean.
 const INSTALL: &str = r#"      - name: Install trellis
-        run: |
-          curl --proto '=https' --tlsv1.2 -LsSf \
-            "https://github.com/tylerbutler/trellis/releases/download/v${TRELLIS_VERSION}/trellis-gleam-installer.sh" | sh"#;
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise use --global "github:tylerbutler/trellis@$TRELLIS_VERSION""#;
 
 const PUBLISH: &str = r#"      # Exit 1 means uploads await approval on Hex: approve them, then rerun.
       - name: Publish to Hex
@@ -272,66 +275,130 @@ impl Layout {
         })
     }
 
-    /// The workspace directory first, then the repository root.
-    fn find(&self, name: &str) -> Option<(String, String)> {
-        let mut dirs = vec![self.prefix.as_str()];
-        if !self.prefix.is_empty() {
-            dirs.push("");
-        }
-        dirs.into_iter().find_map(|dir| {
-            let file = if dir.is_empty() {
-                name.to_string()
-            } else {
-                format!("{dir}/{name}")
-            };
-            let text = std::fs::read_to_string(self.repo.join(&file)).ok()?;
-            Some((file, text))
-        })
+    /// The contents of `name` in the workspace and at the repository root.
+    fn read(&self, name: &str) -> impl Iterator<Item = String> {
+        let root = (!self.prefix.is_empty()).then(|| self.repo.join(name));
+        [Some(self.repo.join(&self.prefix).join(name)), root]
+            .into_iter()
+            .flatten()
+            .filter_map(|path| std::fs::read_to_string(path).ok())
     }
 }
 
-/// The version file that pins both Gleam and Erlang.
-enum Toolchain {
-    ToolVersions(String),
-    /// The directory holding the mise configuration.
-    Mise(String),
+/// The tools that the repository pins for mise, which reads both file formats
+/// from the workspace and the directories above it.
+struct Tools {
+    pinned: BTreeSet<String>,
+    /// `doctor` compares the Gleam on PATH with this pin.
+    gleam_in_tool_versions: bool,
+    working_directory: String,
 }
 
-impl Toolchain {
-    fn detect(layout: &Layout) -> Option<Self> {
-        if let Some((file, text)) = layout.find(".tool-versions") {
-            let pins = |tool: &str| {
+impl Tools {
+    fn detect(layout: &Layout) -> Self {
+        let mut pinned: BTreeSet<String> = layout
+            .read(".tool-versions")
+            .flat_map(|text| {
                 text.lines()
-                    .any(|line| line.split_whitespace().next() == Some(tool))
-            };
-            if pins("gleam") && pins("erlang") {
-                return Some(Self::ToolVersions(file));
+                    .filter_map(|line| line.split_whitespace().next())
+                    .filter(|tool| !tool.starts_with('#'))
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let gleam_in_tool_versions = pinned.contains("gleam");
+        for text in ["mise.toml", ".mise.toml"]
+            .into_iter()
+            .flat_map(|name| layout.read(name))
+        {
+            let document = text.parse::<toml::Table>().unwrap_or_default();
+            if let Some(tools) = document.get("tools").and_then(toml::Value::as_table) {
+                pinned.extend(tools.keys().cloned());
             }
         }
-        ["mise.toml", ".mise.toml"].into_iter().find_map(|name| {
-            let (file, text) = layout.find(name)?;
-            let document: toml::Value = toml::from_str(&text).ok()?;
-            let tools = document.get("tools")?;
-            tools.get("gleam").and(tools.get("erlang"))?;
-            let dir = file.strip_suffix(name).unwrap_or_default();
-            Some(Self::Mise(dir.trim_end_matches('/').to_string()))
-        })
-    }
-
-    fn step(&self) -> String {
-        match self {
-            Self::ToolVersions(file) => format!(
-                "      - uses: {SETUP_BEAM}\n        with:\n          version-file: {}\n          \
-                 version-type: strict",
-                quoted(file)
-            ),
-            Self::Mise(dir) if dir.is_empty() => format!("      - uses: {MISE}"),
-            Self::Mise(dir) => format!(
-                "      - uses: {MISE}\n        with:\n          working_directory: {}",
-                quoted(dir)
-            ),
+        Self {
+            pinned,
+            gleam_in_tool_versions,
+            working_directory: layout.prefix.clone(),
         }
     }
+
+    /// The name under which the repository pins trellis.
+    fn trellis(&self) -> Option<&str> {
+        self.pinned
+            .iter()
+            .map(String::as_str)
+            .find(|tool| *tool == "trellis" || tool.ends_with("tylerbutler/trellis"))
+    }
+
+    /// Publishing runs Gleam, so every tool it needs must have a pin.
+    fn check_publishing(&self, workspace: &Workspace) -> Result<()> {
+        let mut missing: Vec<&str> = ["gleam", "erlang"]
+            .into_iter()
+            .filter(|tool| !self.pinned.contains(*tool))
+            .collect();
+        let rebar = ["rebar", "rebar3"]
+            .iter()
+            .any(|tool| self.pinned.contains(*tool));
+        if !rebar && workspace.members.iter().any(builds_with_rebar) {
+            missing.push("rebar");
+        }
+        if !missing.is_empty() {
+            bail!(
+                "the release workflow installs the tools that your repository pins; pin {} in \
+                 mise.toml or .tool-versions",
+                missing
+                    .iter()
+                    .map(|tool| format!("`{tool}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        Ok(())
+    }
+
+    /// Install every pinned tool, or only `tools`, and then trellis.
+    fn steps(&self, only: Option<&[&str]>) -> String {
+        let mut with = Vec::new();
+        if let Some(tools) = only {
+            let tools: Vec<&str> = tools.iter().copied().chain(self.trellis()).collect();
+            with.push(if tools.is_empty() {
+                "install: false".to_string()
+            } else {
+                format!("install_args: {}", quoted(&tools.join(" ")))
+            });
+        }
+        if !self.working_directory.is_empty() {
+            with.push(format!(
+                "working_directory: {}",
+                quoted(&self.working_directory)
+            ));
+        }
+        let mut step = format!("      - uses: {MISE}");
+        if !with.is_empty() {
+            step.push_str("\n        with:");
+        }
+        for input in with {
+            step.push_str(&format!("\n          {input}"));
+        }
+        if self.trellis().is_none() {
+            step.push_str(&format!("\n\n{INSTALL}"));
+        }
+        step
+    }
+}
+
+/// mise does not install rebar3 with Erlang.
+fn builds_with_rebar(member: &Member) -> bool {
+    let text = std::fs::read_to_string(member.path.join("manifest.toml")).unwrap_or_default();
+    let document = text.parse::<toml::Table>().unwrap_or_default();
+    let packages = document.get("packages").and_then(toml::Value::as_array);
+    packages.into_iter().flatten().any(|package| {
+        package
+            .get("build_tools")
+            .and_then(toml::Value::as_array)
+            .is_some_and(|tools| tools.iter().any(|tool| tool.as_str() == Some("rebar3")))
+    })
 }
 
 /// A JSON string is a valid YAML double-quoted scalar.
@@ -346,7 +413,7 @@ fn render(
     workflow: CiWorkflow,
 ) -> Result<String> {
     let publishes = workspace.members.iter().any(|m| m.publishes_to_hex());
-    let toolchain = Toolchain::detect(layout);
+    let tools = Tools::detect(layout);
     let mut defaults = "defaults:\n  run:\n    shell: bash".to_string();
     if !layout.prefix.is_empty() {
         defaults.push_str(&format!(
@@ -356,28 +423,26 @@ fn render(
     }
     let mut blocks: Vec<(&str, Option<String>)> = vec![
         ("DEFAULTS", Some(defaults)),
-        ("INSTALL", Some(INSTALL.to_string())),
+        (
+            "ENV",
+            tools.trellis().is_none().then(|| TRELLIS_ENV.to_string()),
+        ),
     ];
     let mut text = match workflow {
-        // The checks need no Gleam, but `doctor` compares the one on PATH with
-        // a `.tool-versions` pin and would annotate every PR without it.
         CiWorkflow::Pr => {
-            let step = toolchain
-                .filter(|t| publishes && matches!(t, Toolchain::ToolVersions(_)))
-                .map(|t| t.step());
-            blocks.push(("TOOLCHAIN", step));
+            let gleam: &[&str] = if tools.gleam_in_tool_versions {
+                &["gleam"]
+            } else {
+                &[]
+            };
+            blocks.push(("TOOLS", Some(tools.steps(Some(gleam)))));
             include_str!("ci_generate/pr.yml").to_string()
         }
         CiWorkflow::Release => {
-            let step = toolchain.map(|t| t.step());
-            if publishes && step.is_none() {
-                bail!(
-                    "the release workflow installs the Gleam and Erlang versions your repository \
-                     pins, and found neither a .tool-versions nor a mise.toml that pins both \
-                     `gleam` and `erlang`"
-                );
+            if publishes {
+                tools.check_publishing(workspace)?;
             }
-            blocks.extend(release_blocks(workspace, ci, layout, publishes, step)?);
+            blocks.extend(release_blocks(workspace, ci, layout, publishes, &tools)?);
             include_str!("ci_generate/release.yml").to_string()
         }
     };
@@ -411,8 +476,9 @@ fn release_blocks(
     ci: &CiConfig,
     layout: &Layout,
     publishes: bool,
-    toolchain: Option<String>,
+    tools: &Tools,
 ) -> Result<Vec<(&'static str, Option<String>)>> {
+    let steps = |all: bool| tools.steps((!all).then_some(&[]));
     let download = |job: &str| DOWNLOAD.replace("%JOB%", job);
     let artifact = ci
         .qualify
@@ -515,8 +581,9 @@ fn release_blocks(
                 TAG.to_string()
             }),
         ),
-        ("TOOLCHAIN", toolchain.clone().filter(|_| publishes)),
-        ("PREPARE_TOOLCHAIN", toolchain.filter(|_| prepares)),
+        ("PUBLISH_TOOLS", Some(steps(publishes))),
+        ("TAG_TOOLS", Some(steps(false))),
+        ("PREPARE_TOOLS", Some(steps(prepares))),
         (
             "PREPARE_ENV",
             ci.prepare_command

@@ -268,11 +268,26 @@ derives the rest from the repository:
 
 | In the workflow | Comes from |
 | --- | --- |
-| Gleam and Erlang/OTP | The `.tool-versions` or `mise.toml` that pins both. `.tool-versions` needs exact versions. |
+| Gleam, Erlang/OTP, and your other tools | Your [mise](https://mise.jdx.dev/) pins, in `mise.toml` or `.tool-versions` |
 | Your own steps | [`prepare_command`, `qualify`, and `finalize`](#extending-the-pipeline) |
 | The Hex publish step | Present when a package has the `hex` [lifecycle](/docs/configuration-reference/#release-lifecycle) |
-| The trellis version | The trellis that generated the file |
+| The trellis version | Your mise pin, or else the trellis that generated the file |
 | The base branch | [`ci.base`](/docs/configuration-reference/#key_ci_base), `main` by default |
+
+### Tools
+
+The workflows install every tool with mise. To publish, pin `gleam` and
+`erlang`. If a dependency builds with rebar3, also pin `rebar`, because mise does
+not install it with Erlang. Jobs that do not run Gleam install only trellis.
+
+Pin trellis there too, and you have one version for your computer and for CI:
+
+```sh
+mise use "github:tylerbutler/trellis@<version>"
+```
+
+Use the version that generates the workflows, or a later one. Without a pin, the
+generated file sets `TRELLIS_VERSION`, and mise installs that version.
 
 ### Keeping them current
 
@@ -350,8 +365,7 @@ prepare_command = "just prepare-release"
 This is [`release pr --prepare-command`](/docs/publishing/#generating-and-validating-release-files).
 It also runs when nothing else in a pending PR has changed, so make it safe to
 repeat. It can change any file that is not ignored, except package versions and
-workspace members. The Gleam and Erlang versions you pin are installed first;
-with mise, so are your other tools.
+workspace members. All the tools you pin with mise are installed first.
 
 The command does not receive the App token in its environment. It does run in
 the job that holds the token, and git can push from that checkout, so treat it
@@ -514,7 +528,7 @@ instead of replacing it. Delete that draft if you want to keep the new evidence.
 
 #### When a rerun cannot succeed
 
-A rerun uses the workflow and the `TRELLIS_VERSION` from the original run. A fix
+A rerun uses the workflow and the trellis version from the original run. A fix
 on the base branch, or a newer trellis, does not change it. If the workflow or
 that trellis version caused the failure, finish the release by hand.
 
@@ -550,7 +564,7 @@ trellis release finalize \
 
 Run `trellis release status --github-release --check` to confirm that the
 release is complete. Then put the fix on the base branch, for example a newer
-`TRELLIS_VERSION`. That push can prepare the next release.
+trellis version. That push can prepare the next release.
 
 ### Adopting existing releases
 

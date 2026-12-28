@@ -145,26 +145,80 @@ fn removes_only_generated_files_that_are_no_longer_configured() {
 }
 
 #[test]
-fn toolchain_comes_from_the_repository_pins() {
-    let tmp = repo("workflows = [\"release\"]");
+fn mise_installs_the_tools_that_the_repository_pins() {
+    let tmp = repo("workflows = [\"pr\", \"release\"]");
     let root = tmp.path();
     generate(root);
-    assert!(read(root, RELEASE).contains("version-file: \".tool-versions\""));
+    let release = read(root, RELEASE);
+    let publish = job(&release, "publish");
+    assert!(
+        publish.contains("jdx/mise-action@") && !publish.contains("install"),
+        "{publish}"
+    );
+    for text in [release.as_str(), &read(root, PR)] {
+        assert!(
+            !text.contains("setup-beam") && !text.contains("curl"),
+            "{text}"
+        );
+        assert!(text.contains("TRELLIS_VERSION: \""));
+        assert!(text.contains("mise use --global \"github:tylerbutler/trellis@$TRELLIS_VERSION\""));
+    }
+    // Jobs that only run trellis do not wait for Erlang.
+    assert!(job(&release, "tag").contains("install: false"));
+    assert!(job(&release, "prepare").contains("install: false"));
+    // `doctor` compares the installed Gleam with .tool-versions.
+    assert!(read(root, PR).contains("install_args: \"gleam\""));
 
-    fs::remove_file(root.join(".tool-versions")).unwrap();
-    trellis(root)
-        .args(["ci", "generate"])
-        .assert()
-        .code(3)
-        .stderr(predicate::str::contains(".tool-versions"));
+    // Pins can be spread over the files that mise reads.
+    write(&root.join(".tool-versions"), "erlang 28.1\n");
+    refuses(root, "`gleam`");
+    write(&root.join(".mise.toml"), "[tools]\ngleam = \"1.19.2\"\n");
+    generate(root);
+    assert!(read(root, PR).contains("install: false"));
+}
 
+#[test]
+fn a_trellis_pin_in_mise_is_the_only_one() {
+    for (key, table) in [
+        (
+            "github:tylerbutler/trellis",
+            "[tools.\"github:tylerbutler/trellis\"]\nversion = \"1.10.0\"\n",
+        ),
+        ("trellis", "[tools]\ntrellis = \"1.10.0\"\n"),
+    ] {
+        let tmp = repo("workflows = [\"pr\", \"release\"]");
+        let root = tmp.path();
+        generate(root);
+        write(&root.join("mise.toml"), table);
+        check(root).code(1);
+        generate(root);
+        check(root).success();
+        let release = read(root, RELEASE);
+        for text in [release.as_str(), &read(root, PR)] {
+            assert!(!text.contains("TRELLIS_VERSION:"), "{text}");
+            assert!(!text.contains("mise use"), "{text}");
+        }
+        for name in ["tag", "prepare"] {
+            assert!(job(&release, name).contains(&format!("install_args: \"{key}\"")));
+        }
+        assert!(read(root, PR).contains(&format!("install_args: \"gleam {key}\"")));
+    }
+}
+
+#[test]
+fn dependencies_that_build_with_rebar3_need_a_pin_for_it() {
+    let tmp = repo("workflows = [\"release\"]");
+    let root = tmp.path();
     write(
-        &root.join(".mise.toml"),
-        "[tools]\ngleam = \"1.19.2\"\nerlang = \"28\"\n",
+        &root.join("packages/lat_core/manifest.toml"),
+        "packages = [\n  { name = \"telemetry\", version = \"1.3.0\", build_tools = [\"rebar3\"] },\n]\n",
+    );
+    refuses(root, "`rebar`");
+    write(
+        &root.join(".tool-versions"),
+        "erlang 28.1\ngleam 1.19.2\nrebar 3.25.0\n",
     );
     generate(root);
-    let text = read(root, RELEASE);
-    assert!(text.contains("jdx/mise-action@") && !text.contains("setup-beam"));
 }
 
 #[test]
@@ -184,7 +238,7 @@ fn workspaces_without_hex_packages_do_not_publish_or_need_a_toolchain() {
     init_repo(root);
     generate(root);
     let text = read(root, RELEASE);
-    assert!(!text.contains("HEXPM") && !text.contains("setup-beam"));
+    assert!(!text.contains("HEXPM") && text.contains("install: false"));
     assert!(text.contains("trellis tag create --push --github-release"));
 }
 
@@ -203,7 +257,7 @@ fn a_workspace_below_the_repository_root_runs_in_its_own_directory() {
     generate(&workspace);
     let text = read(root, RELEASE);
     assert!(text.contains("working-directory: \"gleam\""), "{text}");
-    assert!(text.contains("version-file: \"gleam/.tool-versions\""));
+    assert!(text.contains("working_directory: \"gleam\""), "{text}");
     check(&workspace).success();
 }
 
@@ -412,7 +466,8 @@ fn the_prepare_command_runs_without_the_app_token() {
         repo("workflows = [\"release\"]\nprepare_command = \"env > seen && echo \\\"$HOME\\\"\"");
     generate(tmp.path());
     let workflow = read(tmp.path(), RELEASE);
-    assert!(job(&workflow, "prepare").contains("setup-beam"));
+    // It can use every tool that the repository pins.
+    assert!(!job(&workflow, "prepare").contains("install: false"));
     assert!(workflow.contains(r#"PREPARE_COMMAND: "env > seen && echo \"$HOME\"""#));
 
     let work = tempfile::tempdir().unwrap();

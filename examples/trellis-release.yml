@@ -62,15 +62,12 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
 
-      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
-        with:
-          version-file: ".tool-versions"
-          version-type: strict
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
 
       - name: Install trellis
-        run: |
-          curl --proto '=https' --tlsv1.2 -LsSf \
-            "https://github.com/tylerbutler/trellis/releases/download/v${TRELLIS_VERSION}/trellis-gleam-installer.sh" | sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise use --global "github:tylerbutler/trellis@$TRELLIS_VERSION"
 
       # A rerun of a finished release must not publish or move tags again.
       - name: Check this release
@@ -100,10 +97,14 @@ jobs:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
 
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install: false
+
       - name: Install trellis
-        run: |
-          curl --proto '=https' --tlsv1.2 -LsSf \
-            "https://github.com/tylerbutler/trellis/releases/download/v${TRELLIS_VERSION}/trellis-gleam-installer.sh" | sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise use --global "github:tylerbutler/trellis@$TRELLIS_VERSION"
 
       - name: Tag the published commit
         env:
@@ -138,10 +139,14 @@ jobs:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token }}
 
+      - uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          install: false
+
       - name: Install trellis
-        run: |
-          curl --proto '=https' --tlsv1.2 -LsSf \
-            "https://github.com/tylerbutler/trellis/releases/download/v${TRELLIS_VERSION}/trellis-gleam-installer.sh" | sh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: mise use --global "github:tylerbutler/trellis@$TRELLIS_VERSION"
 
       - name: Check the previous release
         id: status
