@@ -336,7 +336,7 @@ impl State {
         let pinned = pinned_packages(plan, overrides);
         self.pinned
             .as_ref()
-            .map_or_else(|| pinned.is_empty(), |previous| *previous == pinned)
+            .map_or(pinned.is_empty(), |previous| *previous == pinned)
     }
 
     pub fn matches_plan(&self, plan: &[PlanEntry]) -> bool {
