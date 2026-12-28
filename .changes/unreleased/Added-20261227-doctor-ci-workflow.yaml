@@ -1,0 +1,5 @@
+component: doctor
+kind: Added
+body: |-
+  **`doctor` warns when a generated workflow is missing or out of date.** The new `ci_workflow` check runs only when `[tools.trellis.ci]` is set. It is an error if the configured workflows cannot be generated at all.
+time: 2026-12-27T22:30:02-08:00

@@ -1,0 +1,56 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH trellis-release-status 1 "" trellis "Trellis Manual"
+.SH NAME
+trellis\-release\-status \- Report whether every released version has its tags on origin
+.SH SYNOPSIS
+\fBtrellis release status\fR [\fB\-C\fR|\fB\-\-directory\fR] [\fB\-\-github\-release\fR] [\fB\-\-check\fR] [\fB\-\-color\fR] [\fB\-\-json\fR] [\fB\-q\fR|\fB\-\-quiet\fR] [\fB\-\-github\-output\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-\-no\-update\-check\fR] [\fB\-h\fR|\fB\-\-help\fR] 
+.SH DESCRIPTION
+Report whether every released version has its tags on origin
+.PP
+A version counts as released once its changelog section is rendered, so a newly added package is not reported. Use it to hold back the next release until the last one has finished.
+.SH OPTIONS
+.TP
+\fB\-C\fR, \fB\-\-directory\fR \fI<DIR>\fR
+Run as if started in this directory
+.TP
+\fB\-\-github\-release\fR
+Also require a published GitHub Release per exact tag (needs a GitHub token)
+.TP
+\fB\-\-check\fR
+Exit 1 when a release is incomplete
+.TP
+\fB\-\-color\fR \fI<WHEN>\fR [default: auto]
+When to color output. `auto` follows the terminal, `NO_COLOR`, and `CLICOLOR=0`; the other two override that detection
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+auto
+.IP \(bu 2
+always
+.IP \(bu 2
+never
+.RE
+.TP
+\fB\-\-json\fR
+Emit JSON instead of text
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+Suppress normal\-path output; JSON/report payloads and errors still print
+.TP
+\fB\-\-github\-output\fR
+Emit key=value records suitable for $GITHUB_OUTPUT
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Trace every command trellis shells out to, on stderr
+.TP
+\fB\-\-no\-update\-check\fR
+Don\*(Aqt check whether a newer trellis release is available
+
+The check is also skipped in CI, when not attached to a terminal, and when `TRELLIS_NO_UPDATE_CHECK` or `DO_NOT_TRACK` is set.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)

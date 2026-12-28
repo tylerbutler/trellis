@@ -53,6 +53,8 @@ pub struct ConfigFile {
     pub doctor: DoctorConfig,
     #[serde(default)]
     pub release: ReleaseConfig,
+    /// Workflows `trellis ci generate` maintains. Absent means none.
+    pub ci: Option<CiConfig>,
     /// Keys under `[tools.trellis]` that no field claimed. Collected rather
     /// than deserialized — see [`ConfigFile::from_document`].
     #[serde(skip)]
@@ -70,6 +72,77 @@ pub struct ReleaseConfig {
     pub auto_pre: bool,
     #[serde(default)]
     pub skip_unchanged: bool,
+}
+
+/// `[tools.trellis.ci]`: which GitHub Actions workflows trellis generates.
+/// Only choices live here; everything the workflows can derive, they derive.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct CiConfig {
+    pub workflows: Vec<CiWorkflow>,
+    /// The branch releases are prepared from and merged to.
+    #[serde(default = "default_ci_base")]
+    pub base: String,
+    /// A local reusable workflow that must pass at the release commit before
+    /// anything is published.
+    pub qualify: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CiWorkflow {
+    /// `doctor` and `changelog check` on every pull request.
+    Pr,
+    /// Release PR preparation, publishing, and tagging.
+    Release,
+}
+
+impl CiWorkflow {
+    pub const ALL: [CiWorkflow; 2] = [CiWorkflow::Pr, CiWorkflow::Release];
+
+    /// Repository-relative path of the generated file.
+    pub fn file(self) -> &'static str {
+        match self {
+            CiWorkflow::Pr => ".github/workflows/trellis-pr.yml",
+            CiWorkflow::Release => ".github/workflows/trellis-release.yml",
+        }
+    }
+}
+
+impl CiConfig {
+    /// Both strings are written into YAML and shell, so the accepted alphabet
+    /// is the one that needs no quoting in either.
+    fn validate(&self) -> Result<()> {
+        let plain = |text: &str| {
+            text.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
+        };
+        if self.base.is_empty() || self.base.starts_with('-') || !plain(&self.base) {
+            bail!("`ci.base` `{}` is not a plain branch name", self.base);
+        }
+        let Some(qualify) = &self.qualify else {
+            return Ok(());
+        };
+        let name = qualify.strip_prefix("./.github/workflows/");
+        if !name.is_some_and(|name| {
+            plain(name)
+                && !name.contains('/')
+                && (name.ends_with(".yml") || name.ends_with(".yaml"))
+        }) {
+            bail!(
+                "`ci.qualify` `{qualify}` must name a workflow in this repository, e.g. \
+                 `./.github/workflows/ci.yml`"
+            );
+        }
+        if !self.workflows.contains(&CiWorkflow::Release) {
+            bail!("`ci.qualify` applies only to the `release` workflow; add it to `ci.workflows`");
+        }
+        Ok(())
+    }
+}
+
+fn default_ci_base() -> String {
+    "main".to_string()
 }
 
 /// What a check that is a judgment call does about what it finds: fail the
@@ -732,6 +805,7 @@ impl ConfigFile {
             changelog: ChangelogConfig::default(),
             doctor: DoctorConfig::default(),
             release: ReleaseConfig::default(),
+            ci: None,
             unknown_keys: Vec::new(),
         }
     }
@@ -831,6 +905,9 @@ impl ConfigFile {
         }
         self.validate_adapter()?;
         self.reject_removed_keys()?;
+        if let Some(ci) = &self.ci {
+            ci.validate()?;
+        }
         if let Some(format) = &self.release.title_format {
             if !format.contains("{summary}") {
                 bail!(

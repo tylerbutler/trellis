@@ -79,6 +79,8 @@ pub enum Check {
     Toolchain,
     /// Packages require different versions of the same external dependency.
     SharedDependency,
+    /// A workflow `trellis ci generate` maintains is missing or out of date.
+    CiWorkflow,
 }
 
 impl Check {
@@ -106,6 +108,7 @@ impl Check {
             Check::ChangelogFragment => "changelog_fragment",
             Check::Toolchain => "toolchain",
             Check::SharedDependency => "shared_dependency",
+            Check::CiWorkflow => "ci_workflow",
         }
     }
 
@@ -130,6 +133,7 @@ impl Check {
         Check::ChangelogFragment,
         Check::Toolchain,
         Check::SharedDependency,
+        Check::CiWorkflow,
     ];
 }
 
@@ -640,6 +644,41 @@ impl ReleasePrDocument<'_> {
             serde_json::to_string(&self.bumped)?,
         ))
     }
+}
+
+/// What a released version still lacks on origin or GitHub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MissingRelease {
+    /// The immutable tag.
+    Tag,
+    /// The published GitHub Release on that tag.
+    GithubRelease,
+    /// A moving tag is absent or names an older version.
+    SeriesTag,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct OutstandingRelease<'a> {
+    pub name: &'a str,
+    pub version: String,
+    pub tag: String,
+    pub missing: MissingRelease,
+}
+
+/// `trellis release status --json`.
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ReleaseStatusDocument<'a> {
+    pub schema: &'static str,
+    /// True when `outstanding` is empty.
+    pub complete: bool,
+    pub outstanding: Vec<OutstandingRelease<'a>>,
+}
+
+impl ReleaseStatusDocument<'_> {
+    pub const SCHEMA: &'static str = "trellis.release_status/1";
 }
 
 /// `trellis version plan --json`.

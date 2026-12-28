@@ -126,6 +126,18 @@ For workspace setup, package discovery, and task exclusions, start with the
 
 </div>
 
+### Generated workflows
+
+<div class="configuration_keys">
+
+| Key | Required | What it does |
+| --- | --- | --- |
+| <a id="key_ci_workflows" href="#key_ci_workflows"><code>ci.workflows</code></a> | with `ci` | Workflows that [`ci generate`](/docs/ci/#generated-workflows) maintains: `pr`, `release`, or both. |
+| <a id="key_ci_base" href="#key_ci_base"><code>ci.base</code></a> | no | Branch that releases are prepared from and merged to. Default: `main`. |
+| <a id="key_ci_qualify" href="#key_ci_qualify"><code>ci.qualify</code></a> | no | Local reusable workflow that must pass at the release commit before publishing, such as `./.github/workflows/ci.yml`. Needs the `release` workflow. See [running your own checks first](/docs/ci/#running-your-own-checks-first). |
+
+</div>
+
 ## Release preparation
 
 These settings apply only to `release pr`, not to `version plan` or

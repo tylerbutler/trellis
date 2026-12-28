@@ -454,6 +454,26 @@ enum ReleaseCommand {
         #[arg(long)]
         github_output: bool,
     },
+    /// Report whether every released version has its tags on origin
+    ///
+    /// A version counts as released once its changelog section is rendered, so
+    /// a newly added package is not reported. Use it to hold back the next
+    /// release until the last one has finished.
+    Status {
+        /// Also require a published GitHub Release per exact tag (needs a
+        /// GitHub token)
+        #[arg(long)]
+        github_release: bool,
+        /// Exit 1 when a release is incomplete
+        #[arg(long)]
+        check: bool,
+        /// Emit JSON instead of text
+        #[arg(long, conflicts_with = "github_output")]
+        json: bool,
+        /// Emit key=value records suitable for $GITHUB_OUTPUT
+        #[arg(long)]
+        github_output: bool,
+    },
     /// Reconcile tags against current manifest versions — no version bump,
     /// no unreleased changelog fragments required
     ///
@@ -572,6 +592,18 @@ enum CiCommand {
         #[arg(long)]
         json: bool,
     },
+    /// Write the GitHub Actions workflows configured in [tools.trellis.ci]
+    ///
+    /// Regenerating keeps the action versions already pinned in a generated
+    /// file and moves its trellis version to the one running.
+    Generate {
+        /// Write nothing; exit 1 if a workflow is missing or out of date
+        #[arg(long)]
+        check: bool,
+        /// Replace a file trellis did not generate
+        #[arg(long, conflicts_with = "check")]
+        force: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -588,6 +620,11 @@ fn main() -> ExitCode {
         Command::Release {
             command: ReleaseCommand::Pr { json: true, .. }
                 | ReleaseCommand::Pr {
+                    github_output: true,
+                    ..
+                }
+                | ReleaseCommand::Status { json: true, .. }
+                | ReleaseCommand::Status {
                     github_output: true,
                     ..
                 },
@@ -855,6 +892,20 @@ fn dispatch(cli: Cli) -> Result<bool> {
                     github_output,
                 },
             ),
+            ReleaseCommand::Status {
+                github_release,
+                check,
+                json,
+                github_output,
+            } => commands::release::status(
+                &workspace,
+                &commands::release::StatusOptions {
+                    github_release,
+                    check,
+                    json,
+                    github_output,
+                },
+            ),
             ReleaseCommand::Bootstrap { args } => {
                 commands::tag::create(&workspace, &args.options())?;
                 Ok(true)
@@ -927,6 +978,9 @@ fn dispatch(cli: Cli) -> Result<bool> {
                 CiCommand::Outputs => commands::ci::outputs(&workspace)?,
                 CiCommand::TagPackage { tag, json } => {
                     commands::ci::tag_package(&workspace, &tag, json)?
+                }
+                CiCommand::Generate { check, force } => {
+                    return commands::ci_generate::run(&workspace, check, force);
                 }
             }
             Ok(true)

@@ -1,5 +1,6 @@
 pub mod changelog;
 pub mod ci;
+pub mod ci_generate;
 pub mod doctor;
 pub mod exec;
 pub mod generate;

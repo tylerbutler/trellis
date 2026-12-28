@@ -638,6 +638,7 @@ lattice_core = { git = "https://github.com/x/lattice", ref = "4f2a9c81…", path
 ```
 trellis ci matrix [--since <ref>] [--json]   # {"include":[{"name","path","version"},…]}
 trellis ci outputs                            # packages/version_files/etc. as GHA outputs
+trellis ci generate [--check] [--force]       # write the [tools.trellis.ci] workflows
 ```
 
 Emits the exact structures workflows consume, replacing every
@@ -732,7 +733,7 @@ requirement of the tool; both shapes are supported.
 
 ### Candidate publication in Gleam workspaces
 
-`examples/gleam-hex-release.yml` implements the publish-then-tag shape for
+The generated release workflow implements the publish-then-tag shape for
 Gleam/Hex, separately from trellis's own Cargo pipeline. `release pr` shares
 the version override parser and uses the same overrides for planning and
 application. Each candidate is regenerated from its selected base. Source
@@ -793,32 +794,43 @@ a pending PR validates the base but requires explicit `--force` preparation
 if files need repair. No eligible release plan means no command execution.
 This boundary does not add a persisted preparation marker or generator cache.
 
-One concurrency group serializes automatic stable preparation, manual
-candidate/promotion requests, and merge publication without cancellation.
-Automatic preparation pauses for prerelease manifests on main, pending
-candidate heads, and manual ownership. A pending `trellis/release_request`
-status on the manual request's base commit is written before invoking the
-CLI: it survives failure before PR creation and protects stable promotion
-heads that cannot be identified by prerelease version alone. The automatic
-guard scans main's history only back through the latest merged release commit,
-so merging a new release supersedes earlier reservations. This uses existing
-commit statuses rather than another state service.
+### Generated workflows and release completion
 
-Publication verifies same-repository release head/base identity and pins
-checkout to `merge_commit_sha`, including reruns. `trellis/release` succeeds
-only after dependency-ordered Hex publication and tagging both complete.
-Missing or unsuccessful status on the latest merged release blocks new
-preparation, including before the publishing run starts. Recovery repeats
-publication and tagging at that same commit; a completed old run is skipped
-for those two commands to prevent moving series tags backward, but still
-retries gated preparation on current main. Successful stable promotion
-rechecks current main in the serialized run and restores automatic preparation.
+`ci generate` writes two workflows and nothing else: the PR gate, which hardly
+varies between repositories, and the release pipeline, which is easy to get
+wrong. Build and test CI varies too much to own. The files carry no package
+names, for the same reason the workspace has no member list: they would drift.
 
-Until a fixed binary release ships, the example builds a checked-in reviewed
-snapshot at `.github/trellis` with the committed lockfile and pinned Rust
-toolchain. Build output and installation stay outside the checkout under
-`RUNNER_TEMP`, preserving the release CLI's clean-tree requirement. Afterward,
-an explicit released-version pin selects the prebuilt installer instead.
+**Pins belong to the file.** Dependabot and ratchet edit action pins in place,
+so drift detection renders the template with the pins already in the file. The
+trellis version is treated the same way, which lets `doctor` agree between a
+developer's newer trellis and the version CI pins. Only a real regeneration
+moves it. `doctor` reports drift as a warning; the generated PR workflow runs
+`--check`, where the version always matches.
+
+**The YAML holds no release logic.** An earlier example kept about 200 lines of
+inline JavaScript that recorded release completion and manual requests as
+commit statuses. Both are now derived:
+
+- *Completion.* Tags are the last thing a release writes, so a released version
+  without its tags is an unfinished release. "Released" means that
+  `version apply` rendered a section for the version; a missing tag alone would
+  also match every newly added package. A series tag at a newer version counts
+  as done, so rerunning an old release cannot move it backward. This makes
+  publish-before-tag a fixed rule of the generated workflow.
+- *Pending intent.* The release PR records it (`--resume`), and the committed
+  manifests carry the candidate label (`--auto-pre`). The one case this gives
+  up is a manual request that fails before its PR exists: it leaves no record
+  and must be repeated.
+
+One concurrency group serializes preparation and publication without
+cancellation. Publication checks the head and base of the merged PR and pins
+checkout to `merge_commit_sha`, including on reruns. Preparation checks out the
+current base branch instead of the event's commit.
+
+`ci.qualify` runs repository checks before publication. It gets no secrets, and
+must declare a `ref` input so that it can check the commit being released.
+Passing build artifacts into the publisher is out of scope here.
 
 Exact candidate tags remain immutable; candidate versions do not move package
 or repository series tags. GitHub prerelease classification comes from the

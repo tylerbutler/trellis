@@ -514,6 +514,7 @@ this before release day, and `doctor --fix` does the capture up front.
 
 ```
 trellis release pr [--base <branch>] [--branch <branch>]
+trellis release status [--github-release] [--check] [--json | --github-output]
 trellis tag plan [--json]
 trellis tag create [--push] [--github-release]
 trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run] [--report <path>]
@@ -528,6 +529,10 @@ The body carries the bump table and each package's new CHANGELOG section.
 Requires a clean working tree and a token from `GITHUB_TOKEN` (ambient in
 GitHub Actions), `GH_TOKEN`, or a logged-in `gh` CLI; a no-op when there are
 no fragments.
+
+`release status` reports released versions that lack a tag on origin or, with
+`--github-release`, a GitHub Release. `--check` exits `1` if there are any, so
+CI can hold the next release until the last one has finished.
 
 `tag plan` lists the tags the current versions call for and don't have yet;
 `tag create` reconciles them in topological order, optionally pushing them and
@@ -706,7 +711,22 @@ members are auto-discovered; found 2:
 ```
 trellis ci matrix [--since <ref>] [--releasable]
 trellis ci outputs
+trellis ci generate [--check] [--force]
 ```
+
+`generate` writes the GitHub Actions workflows named in the workspace root: a
+PR gate, and a release pipeline that prepares a release PR, publishes its merge
+commit, and tags it.
+
+```toml
+[tools.trellis.ci]
+workflows = ["pr", "release"]
+qualify = "./.github/workflows/ci.yml"   # optional: must pass before publishing
+```
+
+`--check` exits `1` if a file is missing or out of date. Updating a pinned
+action in place does not count as a change. See
+[generated workflows](https://trellis.tylerbutler.com/docs/ci/#generated-workflows).
 
 `matrix` emits a GitHub Actions strategy matrix
 (`{"include":[{"name","path","version"},…]}`); with `--since` it covers only

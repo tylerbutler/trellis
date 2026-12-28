@@ -1,0 +1,5 @@
+component: release
+kind: Added
+body: |-
+  **`trellis release status` reports released versions that are not fully tagged.** Add `--github-release` to also require a published GitHub Release for each exact tag. `--check` exits `1` if anything is missing, so CI can wait for one release to finish before it prepares the next. `--json` and `--github-output` emit the same result for scripts. A package that trellis has never released is not reported.
+time: 2026-12-27T22:30:01-08:00

@@ -33,6 +33,7 @@ For global flags, see <a href="#trellis"><code>trellis</code></a>.
 <li><a href="#trellis-version-apply"><code>version apply</code></a></li>
 <li><a href="#trellis-release"><code>release</code></a></li>
 <li><a href="#trellis-release-pr"><code>release pr</code></a></li>
+<li><a href="#trellis-release-status"><code>release status</code></a></li>
 <li><a href="#trellis-release-bootstrap"><code>release bootstrap</code></a></li>
 <li><a href="#trellis-tag"><code>tag</code></a></li>
 <li><a href="#trellis-tag-plan"><code>tag plan</code></a></li>
@@ -57,6 +58,7 @@ For global flags, see <a href="#trellis"><code>trellis</code></a>.
 <li><a href="#trellis-ci-matrix"><code>ci matrix</code></a></li>
 <li><a href="#trellis-ci-outputs"><code>ci outputs</code></a></li>
 <li><a href="#trellis-ci-tag-package"><code>ci tag-package</code></a></li>
+<li><a href="#trellis-ci-generate"><code>ci generate</code></a></li>
 <li><a href="#trellis-completions"><code>completions</code></a></li>
 </ul>
 </div>
@@ -328,6 +330,7 @@ Release orchestration
 ### **Subcommands:**
 
 * `pr` — Create or update the release PR: version apply on a branch, push, open or refresh the PR via the GitHub API
+* `status` — Report whether every released version has its tags on origin
 * `bootstrap` — Reconcile tags against current manifest versions — no version bump, no unreleased changelog fragments required
 
 
@@ -358,6 +361,23 @@ Create or update the release PR: version apply on a branch, push, open or refres
 * `--force` — Prepare even when content is unchanged; does not bypass validation
 * `--prepare-command <COMMAND>` — Run a shell command at the workspace root before committing; also validates unchanged releases
 * `--json` — Emit the preparation outcome and package plan as JSON
+* `--github-output` — Emit key=value records suitable for $GITHUB_OUTPUT
+
+
+
+## `trellis release status`
+
+Report whether every released version has its tags on origin
+
+A version counts as released once its changelog section is rendered, so a newly added package is not reported. Use it to hold back the next release until the last one has finished.
+
+**Usage:** `trellis release status [OPTIONS]`
+
+### **Options:**
+
+* `--github-release` — Also require a published GitHub Release per exact tag (needs a GitHub token)
+* `--check` — Exit 1 when a release is incomplete
+* `--json` — Emit JSON instead of text
 * `--github-output` — Emit key=value records suitable for $GITHUB_OUTPUT
 
 
@@ -543,6 +563,7 @@ Structured output for CI
 * `matrix` — Emit a GitHub Actions strategy matrix: {"include":[{name,path,version},…]}
 * `outputs` — Emit workspace facts as key=value lines for $GITHUB_OUTPUT
 * `tag-package` — Resolve a pushed tag (e.g. $GITHUB_REF_NAME) to its package name
+* `generate` — Write the GitHub Actions workflows configured in [tools.trellis.ci]
 
 
 
@@ -580,6 +601,21 @@ Resolve a pushed tag (e.g. $GITHUB_REF_NAME) to its package name
 ### **Options:**
 
 * `--json` — Emit JSON with the resolved package, version, and tag kind
+
+
+
+## `trellis ci generate`
+
+Write the GitHub Actions workflows configured in [tools.trellis.ci]
+
+Regenerating keeps the action versions already pinned in a generated file and moves its trellis version to the one running.
+
+**Usage:** `trellis ci generate [OPTIONS]`
+
+### **Options:**
+
+* `--check` — Write nothing; exit 1 if a workflow is missing or out of date
+* `--force` — Replace a file trellis did not generate
 
 
 

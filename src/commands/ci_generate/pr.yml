@@ -1,0 +1,83 @@
+name: Trellis PR
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [%BASE%]
+
+concurrency:
+  group: trellis-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+env:
+  TRELLIS_VERSION: "%VERSION%"
+
+%DEFAULTS%
+
+jobs:
+  trellis:
+    name: Trellis
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write # the changelog comment
+    steps:
+      - uses: %CHECKOUT%
+        with:
+          fetch-depth: 0 # the changelog check compares against the base commit
+          persist-credentials: false
+
+%TOOLCHAIN%
+
+%INSTALL%
+
+      - name: Check the workspace
+        run: trellis doctor --format github
+
+      - name: Check the generated workflows
+        if: ${{ !cancelled() }}
+        run: trellis ci generate --check
+
+      - name: Check the changelog
+        id: changelog
+        if: ${{ !cancelled() }}
+        # The last step fails the job, after the comment says why.
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          trellis changelog check --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --format github >> "$GITHUB_OUTPUT"
+
+      # Forks and Dependabot get a read-only token, so a comment can fail
+      # without failing the check it describes.
+      - name: Post the changelog comment
+        if: >-
+          !cancelled() && (steps.changelog.outputs.has_entries == 'true'
+          || steps.changelog.outputs.needs_entry == 'true'
+          || (steps.changelog.outputs.invalid_fragments || '[]') != '[]')
+        continue-on-error: true
+        uses: %COMMENT%
+        with:
+          header: trellis-changelog
+          message: ${{ steps.changelog.outputs.preview }}
+
+      - name: Remove an outdated changelog comment
+        if: >-
+          !cancelled() && steps.changelog.outputs.has_entries == 'false'
+          && steps.changelog.outputs.needs_entry == 'false'
+          && steps.changelog.outputs.invalid_fragments == '[]'
+        continue-on-error: true
+        uses: %COMMENT%
+        with:
+          header: trellis-changelog
+          delete: true
+
+      - name: Require the changelog check
+        if: ${{ !cancelled() && steps.changelog.outputs.ok != 'true' }}
+        run: |
+          echo "::error::The changelog check did not pass. See the 'Check the changelog' step."
+          exit 1
