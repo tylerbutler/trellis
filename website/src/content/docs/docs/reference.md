@@ -51,6 +51,7 @@ For global flags, see <a href="#trellis"><code>trellis</code></a>.
 <li><a href="#trellis-pin"><code>pin</code></a></li>
 <li><a href="#trellis-lockfile"><code>lockfile</code></a></li>
 <li><a href="#trellis-lockfile-refresh"><code>lockfile refresh</code></a></li>
+<li><a href="#trellis-lockfile-pr"><code>lockfile pr</code></a></li>
 </ul>
 </div>
 <div>
@@ -528,6 +529,7 @@ Lockfile maintenance
 ### **Subcommands:**
 
 * `refresh` — Run `gleam deps download`, scoped to one package (with retry/backoff)
+* `pr` — Refresh native lockfiles and open or resume a pull request
 
 
 
@@ -540,6 +542,24 @@ Run `gleam deps download`, scoped to one package (with retry/backoff)
 ### **Options:**
 
 * `--package <PACKAGE>` — Refresh only this package instead of the whole workspace
+
+
+
+## `trellis lockfile pr`
+
+Refresh native lockfiles and open or resume a pull request
+
+**Usage:** `trellis lockfile pr [OPTIONS]`
+
+### **Options:**
+
+* `--base <BASE>` — Base branch for the lockfile pull request
+
+  Default value: `main`
+* `--branch <BRANCH>` — Branch used only for the lockfile pull request
+
+  Default value: `release/lockfiles`
+* `--prepare-command <PREPARE_COMMAND>` — Run after refreshing lockfiles and before the commit
 
 
 

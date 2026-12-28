@@ -134,7 +134,8 @@ For workspace setup, package discovery, and task exclusions, start with the
 | --- | --- | --- |
 | <a id="key_ci_workflows" href="#key_ci_workflows"><code>ci.workflows</code></a> | with `ci` | Workflows that [`ci generate`](/docs/ci/#generated-workflows) maintains: `pr`, `release`, or both. |
 | <a id="key_ci_base" href="#key_ci_base"><code>ci.base</code></a> | no | Branch that releases are prepared from and merged to. Default: `main`. |
-| <a id="key_ci_prepare_command" href="#key_ci_prepare_command"><code>ci.prepare_command</code></a> | no | One-line shell command that adds [files to the release PR](/docs/ci/#files-in-the-release-pr). |
+| <a id="key_ci_prepare_command" href="#key_ci_prepare_command"><code>ci.prepare_command</code></a> | no | One-line shell command that adds [files to release and enabled lockfile PRs](/docs/ci/#files-in-the-release-pr). |
+| <a id="key_ci_lockfile_refresh" href="#key_ci_lockfile_refresh"><code>ci.lockfile_refresh</code></a> | no | Open or resume a [lockfile PR](/docs/ci/#lockfile-pr-after-publication) after a completed release, before successor preparation. Default: `false`. Requires a Gleam pin. |
 | <a id="key_ci_qualify_workflow" href="#key_ci_qualify_workflow"><code>ci.qualify.workflow</code></a> | with `ci.qualify` | Local reusable workflow that must pass at the release commit [before publishing](/docs/ci/#checks-and-files-before-publishing), such as `./.github/workflows/ci.yml`. |
 | <a id="key_ci_qualify_artifact_paths" href="#key_ci_qualify_artifact_paths"><code>ci.qualify.artifact_paths</code></a> | no | Globs, relative to the workspace root, for the files it hands to the publish job. Each must match at least one file. `*` does not match `/`. |
 | <a id="key_ci_qualify_permissions" href="#key_ci_qualify_permissions"><code>ci.qualify.permissions</code></a> | no | Extra permissions: any of `id-token = "write"`, `attestations = "write"`, `actions = "read"`. |
@@ -143,7 +144,7 @@ For workspace setup, package discovery, and task exclusions, start with the
 
 </div>
 
-`prepare_command`, `qualify`, and `finalize` need the `release` workflow.
+`prepare_command`, `lockfile_refresh`, `qualify`, and `finalize` need the `release` workflow.
 
 ## Release preparation
 

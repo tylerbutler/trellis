@@ -1,0 +1,5 @@
+component: ci
+kind: Added
+body: |-
+  **`ci.lockfile_refresh` connects lockfile PRs to completed releases.** Opt in to refresh native lockfiles in the App job before successor preparation, using `ci.prepare_command` for associated metadata. Pin Gleam even for git-only workspaces.
+time: 2026-12-28T12:24:24.167805531-08:00

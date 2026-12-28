@@ -85,6 +85,9 @@ pub struct CiConfig {
     pub base: String,
     /// Run by `release pr` after versions are applied and before the commit.
     pub prepare_command: Option<String>,
+    /// Refresh dependency locks before preparing the next release.
+    #[serde(default)]
+    pub lockfile_refresh: bool,
     pub qualify: Option<CiQualify>,
     pub finalize: Option<CiFinalize>,
 }
@@ -203,6 +206,7 @@ impl CiConfig {
         if !self.workflows.contains(&CiWorkflow::Release) {
             for (key, set) in [
                 ("prepare_command", self.prepare_command.is_some()),
+                ("lockfile_refresh", self.lockfile_refresh),
                 ("qualify", self.qualify.is_some()),
                 ("finalize", self.finalize.is_some()),
             ] {

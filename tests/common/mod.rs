@@ -295,8 +295,10 @@ fn handle(stream: &mut TcpStream, root: &Path) {
 mod release_api;
 
 fn mock_pr(root: &Path, number: u64) -> serde_json::Value {
+    let branch = std::fs::read_to_string(root.join(".fake/pr-branch"))
+        .unwrap_or_else(|_| "release/pending".to_string());
     let output = std::process::Command::new("git")
-        .args(["rev-parse", "origin/release/pending"])
+        .args(["rev-parse", &format!("origin/{branch}")])
         .current_dir(root)
         .output()
         .unwrap();
@@ -308,7 +310,7 @@ fn mock_pr(root: &Path, number: u64) -> serde_json::Value {
     serde_json::json!({
         "number": number, "state": "open",
         "html_url": format!("https://github.com/example/repo/pull/{number}"),
-        "head": {"ref": "release/pending", "sha": head, "repo": {"full_name": "example/repo"}},
+        "head": {"ref": branch, "sha": head, "repo": {"full_name": "example/repo"}},
         "base": {"ref": "main", "repo": {"full_name": "example/repo"}}
     })
 }
@@ -388,6 +390,14 @@ fn route(
             ("200 OK", pr.to_string())
         }
 
+        ("POST", (Some("repos"), Some("pulls")), None)
+            if root.join(".fake/fail-pr-create").exists() =>
+        {
+            (
+                "500 Internal Server Error",
+                r#"{"message":"PR creation unavailable"}"#.to_string(),
+            )
+        }
         ("POST", (Some("repos"), Some("pulls")), None) => (
             "201 Created",
             r#"{"number":7,"html_url":"https://github.com/example/repo/pull/7"}"#.to_string(),

@@ -371,6 +371,37 @@ The command does not receive the App token in its environment. It does run in
 the job that holds the token, and git can push from that checkout, so treat it
 as trusted code. It runs from the base branch, never from a pull request.
 
+#### Lockfile PR after publication
+
+```toml title="gleam.toml"
+[tools.trellis.ci]
+workflows = ["pr", "release"]
+lockfile_refresh = true
+```
+
+After the previous release is complete, the App job runs
+`trellis lockfile pr` before it prepares another release. Pin `gleam` with
+mise even for a git-only workspace. The job installs every pinned tool.
+This option is off by default and adds no credentials to `finalize`.
+
+The command refreshes each package through `gleam deps download` in a temporary
+Git worktree, then creates or updates `release/lockfiles`. It keeps the caller's
+source checkout unchanged. A destination without trellis's matching base/tree
+markers, including a manually changed candidate, blocks updates rather than
+discarding that work. The push uses a lease.
+
+If `prepare_command` is configured, it runs after a changed lockfile refresh
+and before the lockfile commit too. Use it to update associated metadata.
+It does not run when the refresh changes no files. The same trusted-code
+boundary applies: a temporary worktree is not a credential sandbox.
+
+An unchanged candidate causes no branch or PR write. If a branch push succeeded
+but PR finalization failed, check the reported branch and retry. A matching
+retained candidate is reused, including when its PR was not created.
+The lockfile command never republishes packages or changes tags.
+Failure stops successor preparation; it does not undo publication or tags
+that already succeeded. The workflow does not merge the lockfile PR.
+
 #### Checks and files before publishing
 
 ```toml title="gleam.toml"

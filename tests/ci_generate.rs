@@ -71,6 +71,50 @@ fn generates_the_configured_workflows_and_detects_drift() {
 }
 
 #[test]
+fn lockfile_follow_up_runs_before_successor_preparation_with_the_existing_hook() {
+    let tmp = repo(
+        "workflows = [\"release\"]\nlockfile_refresh = true\n\
+         prepare_command = \"acme prepare-release --config approved.toml\"\n",
+    );
+    generate(tmp.path());
+    let generated = read(tmp.path(), RELEASE);
+    let refresh = generated.find("trellis lockfile pr").unwrap();
+    let prepare = generated.rfind("trellis release pr").unwrap();
+    assert!(refresh < prepare);
+    assert!(generated.contains("--prepare-command"));
+    check(tmp.path()).success();
+}
+
+#[test]
+fn lockfile_follow_up_is_only_valid_for_release_generation() {
+    let tmp = repo("workflows = [\"pr\"]\nlockfile_refresh = true\n");
+    trellis(tmp.path())
+        .args(["ci", "generate"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("ci.lockfile_refresh"));
+}
+
+#[test]
+fn lockfile_follow_up_requires_a_pinned_gleam_even_without_hex() {
+    let tmp = repo("workflows = [\"release\"]\nlockfile_refresh = true\n");
+    let path = tmp.path().join("gleam.toml");
+    let original = fs::read_to_string(&path).unwrap();
+    write(
+        &path,
+        &format!("{original}\n[tools.trellis.publish.lifecycle]\ndefault = \"git_only\"\n"),
+    );
+    fs::remove_file(tmp.path().join(".tool-versions")).unwrap();
+    trellis(tmp.path())
+        .args(["ci", "generate"])
+        .assert()
+        .failure()
+        .stderr(
+            predicate::str::contains("lockfile_refresh").and(predicate::str::contains("gleam")),
+        );
+}
+
+#[test]
 fn updated_pins_are_not_drift_and_survive_regeneration() {
     let tmp = repo("workflows = [\"pr\", \"release\"]");
     let root = tmp.path();
@@ -462,8 +506,10 @@ fn invalid_configuration_is_rejected() {
 
 #[test]
 fn the_prepare_command_runs_without_the_app_token() {
-    let tmp =
-        repo("workflows = [\"release\"]\nprepare_command = \"env > seen && echo \\\"$HOME\\\"\"");
+    let tmp = repo(
+        "workflows = [\"release\"]\nlockfile_refresh = true\n\
+         prepare_command = \"env > seen && echo \\\"$HOME\\\"\"",
+    );
     generate(tmp.path());
     let workflow = read(tmp.path(), RELEASE);
     // It can use every tool that the repository pins.
@@ -472,35 +518,40 @@ fn the_prepare_command_runs_without_the_app_token() {
 
     let work = tempfile::tempdir().unwrap();
     let (bin, log) = fake_trellis(work.path());
-    let output = std::process::Command::new("bash")
-        .args([
-            "-eo",
-            "pipefail",
-            "-c",
-            &script(&workflow, "Create or update the release PR"),
-        ])
-        .current_dir(work.path())
-        .env(
-            "PATH",
-            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
-        )
-        .envs([("INPUT_PRE", ""), ("INPUT_SET", ""), ("INPUT_BUMP", "")])
-        .env("PREPARE_COMMAND", "env > seen && echo \"$HOME\"")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let args = fs::read_to_string(log).unwrap();
-    let command = args.split_once("--prepare-command\n").unwrap().1.trim_end();
-    // Run it as `release pr` does.
-    let status = std::process::Command::new("sh")
-        .args(["-c", command])
-        .current_dir(work.path())
-        .envs([("GITHUB_TOKEN", "app"), ("GH_TOKEN", "app")])
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let seen = fs::read_to_string(work.path().join("seen")).unwrap();
-    assert!(!seen.contains("TOKEN=app"), "{seen}");
+    for step in [
+        "Refresh native lockfiles",
+        "Create or update the release PR",
+    ] {
+        let output = std::process::Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &script(&workflow, step)])
+            .current_dir(work.path())
+            .env(
+                "PATH",
+                format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+            )
+            .envs([("INPUT_PRE", ""), ("INPUT_SET", ""), ("INPUT_BUMP", "")])
+            .env("PREPARE_COMMAND", "env > seen && echo \"$HOME\"")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let args = fs::read_to_string(&log).unwrap();
+        assert!(args.starts_with(if step == "Refresh native lockfiles" {
+            "lockfile\npr\n"
+        } else {
+            "release\npr\n"
+        }));
+        let command = args.split_once("--prepare-command\n").unwrap().1.trim_end();
+        // Run it as `release pr` does.
+        let status = std::process::Command::new("sh")
+            .args(["-c", command])
+            .current_dir(work.path())
+            .envs([("GITHUB_TOKEN", "app"), ("GH_TOKEN", "app")])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let seen = fs::read_to_string(work.path().join("seen")).unwrap();
+        assert!(!seen.contains("TOKEN=app"), "{seen}");
+    }
 }
 
 #[test]

@@ -593,6 +593,18 @@ enum LockfileCommand {
         #[arg(long, add = completion::packages())]
         package: Option<String>,
     },
+    /// Refresh native lockfiles and open or resume a pull request
+    Pr {
+        /// Base branch for the lockfile pull request
+        #[arg(long, default_value = "main")]
+        base: String,
+        /// Branch used only for the lockfile pull request
+        #[arg(long, default_value = "release/lockfiles")]
+        branch: String,
+        /// Run after refreshing lockfiles and before the commit
+        #[arg(long)]
+        prepare_command: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -997,6 +1009,16 @@ fn dispatch(cli: Cli) -> Result<bool> {
             LockfileCommand::Refresh { package } => {
                 commands::lockfile::refresh(&workspace, package.as_deref())
             }
+            LockfileCommand::Pr {
+                base,
+                branch,
+                prepare_command,
+            } => commands::lockfile::create_pr(
+                &workspace,
+                &base,
+                &branch,
+                prepare_command.as_deref(),
+            ),
         },
         Command::Pin {
             packages,

@@ -439,6 +439,9 @@ fn render(
             include_str!("ci_generate/pr.yml").to_string()
         }
         CiWorkflow::Release => {
+            if ci.lockfile_refresh && !tools.pinned.contains("gleam") {
+                bail!("`ci.lockfile_refresh` requires a gleam pin in mise.toml or .tool-versions");
+            }
             if publishes {
                 tools.check_publishing(workspace)?;
             }
@@ -583,7 +586,28 @@ fn release_blocks(
         ),
         ("PUBLISH_TOOLS", Some(steps(publishes))),
         ("TAG_TOOLS", Some(steps(false))),
-        ("PREPARE_TOOLS", Some(steps(prepares))),
+        ("PREPARE_TOOLS", Some(steps(prepares || ci.lockfile_refresh))),
+        (
+            "LOCKFILE_REFRESH",
+            ci.lockfile_refresh.then(|| {
+                let mut step = "      - name: Refresh native lockfiles\n        \
+                     if: steps.status.outputs.complete == 'true'\n        \
+                     env:\n          GITHUB_TOKEN: ${{ steps.app.outputs.token }}\n"
+                    .to_string();
+                if let Some(command) = &ci.prepare_command {
+                    step.push_str(&format!("          PREPARE_COMMAND: {}\n", quoted(command)));
+                }
+                step.push_str(&format!(
+                    "        run: |\n          args=(--base {})\n",
+                    quoted(&ci.base)
+                ));
+                if prepares {
+                    step.push_str("          args+=(--prepare-command \"unset GITHUB_TOKEN GH_TOKEN; $PREPARE_COMMAND\")\n");
+                }
+                step.push_str("          trellis lockfile pr \"${args[@]}\"");
+                step
+            }),
+        ),
         (
             "PREPARE_ENV",
             ci.prepare_command

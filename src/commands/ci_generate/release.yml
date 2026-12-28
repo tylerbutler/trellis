@@ -140,6 +140,8 @@ jobs:
           trellis release status --github-release
           if [ "$MANUAL" = true ]; then exit 1; fi
 
+%LOCKFILE_REFRESH%
+
       - name: Create or update the release PR
         if: steps.status.outputs.complete == 'true'
         env:

@@ -19,6 +19,7 @@ trellis tag plan [--json] [--force=adopt]
 trellis tag create [--push] [--github-release] [--force=adopt]
 trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run] [--report <path>]
 trellis lockfile refresh [--package <pkg>]
+trellis lockfile pr [--base <branch>] [--branch <branch>] [--prepare-command <command>]
 ```
 
 Tag format, path-dep rewriting, and Hex retry policy are configured under
@@ -813,6 +814,22 @@ publication.
 It uses `publish.retry` for transient download failures, not for version
 conflicts or invalid credentials. Omit `--package` to refresh the whole
 workspace. Refreshing fewer packages reduces requests to Hex.
+
+`lockfile pr` refreshes all native Gleam lockfiles from a clean base and opens
+or resumes a PR from `release/lockfiles` to `main`. Override these branches
+with `--branch` and `--base`. It uses the same GitHub credentials as `release pr`.
+An explicit `--prepare-command` can add associated metadata after a changed
+refresh and before the commit. It cannot change package versions or membership.
+
+Refresh or hook failure does not push a candidate. PR finalization can fail
+after a successful push; inspect the reported branch before retrying.
+Matching retained candidates are reused without a new commit or push, and
+an unchanged open PR is not updated. Unrecognized or edited candidate heads
+are preserved. The command keeps source changes in a temporary worktree;
+it does not publish, tag, or merge.
+
+To run it after completed publication and before successor release preparation,
+enable [`ci.lockfile_refresh`](/docs/ci/#lockfile-pr-after-publication).
 
 <a id="two-release-shapes"></a>
 

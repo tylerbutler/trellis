@@ -1,0 +1,5 @@
+component: lockfile
+kind: Added
+body: |-
+  **`trellis lockfile pr` opens a lockfile refresh PR.** Refresh all workspace lockfiles in a temporary worktree, add metadata with `--prepare-command`, and retry a pushed candidate without replacing its commit. Unrecognized or edited destination heads are preserved.
+time: 2026-12-28T12:24:24.139069269-08:00

@@ -413,7 +413,7 @@ fn build_release_commit_and_pr(
     })
 }
 
-fn run_prepare_command(workspace: &Workspace, command: &str) -> Result<()> {
+pub(super) fn run_prepare_command(workspace: &Workspace, command: &str) -> Result<()> {
     let root = &workspace.root;
     let selected = Workspace::load(root)?;
     let head = git_stdout(root, &["rev-parse", "HEAD"])?;
