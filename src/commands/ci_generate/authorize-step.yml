@@ -1,0 +1,8 @@
+      - name: %AUTHORIZE_NAME%
+        id: event
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_BRANCH: %BASE%
+          REQUIRE_PUBLISH: "%REQUIRE_PUBLISH%"
+        run: |
+%AUTHORIZE_SCRIPT%

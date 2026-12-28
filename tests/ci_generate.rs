@@ -317,7 +317,7 @@ fn qualification_must_accept_the_release_revision() {
     generate(root);
     let text = read(root, RELEASE);
     assert!(text.contains("uses: ./.github/workflows/ci.yml"));
-    assert!(job(&text, "publish").contains("needs: qualify"));
+    assert!(job(&text, "publish").contains("needs: [authorize, qualify]"));
     assert!(!text.contains("ci unpack"));
 }
 
@@ -349,7 +349,7 @@ fn nothing_is_tagged_or_prepared_unless_finalization_succeeds() {
     generate(root);
     let text = read(root, RELEASE);
     let tag = job(&text, "tag");
-    assert!(tag.contains("needs: [publish, finalize]"));
+    assert!(tag.contains("needs: [authorize, publish, finalize]"));
     assert!(tag.contains(
         "(needs.finalize.result == 'success' || needs.publish.outputs.packages == '[]')"
     ));
@@ -450,6 +450,14 @@ fn invalid_configuration_is_rejected() {
             "workflows = [\"pr\"]\nprepare_command = \"just prepare\"".to_string(),
             "`ci.prepare_command` applies only",
         ),
+        (
+            "workflows = [\"release\"]\nactivation_variable = \"bad-name\"".to_string(),
+            "ci.activation_variable",
+        ),
+        (
+            "workflows = [\"pr\"]\nactivation_variable = \"RELEASES_ENABLED\"".to_string(),
+            "`ci.activation_variable` applies only",
+        ),
     ] {
         let tmp = repo(&config);
         refuses(tmp.path(), message);
@@ -542,6 +550,241 @@ fn fake_trellis(root: &Path) -> (PathBuf, PathBuf) {
     );
     make_executable(&bin.join("trellis"));
     (bin, log)
+}
+
+#[test]
+fn activation_requires_literal_true_before_event_access() {
+    let tmp = repo("workflows = [\"release\"]\nactivation_variable = \"RELEASES_ENABLED\"");
+    generate(tmp.path());
+    let workflow = read(tmp.path(), RELEASE);
+    let activation = script(&workflow, "Check release activation");
+    for (value, expected) in [
+        ("", "enabled=false\n"),
+        ("false", "enabled=false\n"),
+        ("TRUE", "enabled=false\n"),
+        ("true ", "enabled=false\n"),
+        ("true", "enabled=true\n"),
+    ] {
+        let output = tmp.path().join("activation-output");
+        fs::write(&output, "").unwrap();
+        let result = std::process::Command::new("bash")
+            .args(["-eo", "pipefail", "-c", &activation])
+            .env("ACTIVATION_VALUE", value)
+            .env("GITHUB_OUTPUT", &output)
+            .env("GITHUB_EVENT_PATH", "/event-must-not-be-read")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(fs::read_to_string(output).unwrap(), expected);
+    }
+}
+
+fn release_pr() -> serde_json::Value {
+    serde_json::json!({
+        "number": 7,
+        "state": "closed",
+        "merged": true,
+        "merged_at": "2026-12-28T00:00:00Z",
+        "merge_commit_sha": "a".repeat(40),
+        "head": {
+            "ref": "release/pending",
+            "sha": "b".repeat(40),
+            "repo": {"full_name": "owner/demo"}
+        },
+        "base": {"ref": "main", "repo": {"full_name": "owner/demo"}}
+    })
+}
+
+fn authorization(
+    workflow: &str,
+    event_pr: &serde_json::Value,
+    live: &serde_json::Value,
+    comparison: &str,
+    closed: &serde_json::Value,
+) -> (bool, String, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (file, value) in [
+        (
+            "event.json",
+            serde_json::json!({"action": "closed", "number": 7, "pull_request": event_pr}),
+        ),
+        ("pr.json", live.clone()),
+        ("comparison.json", serde_json::json!({"status": comparison})),
+        ("closed.json", closed.clone()),
+    ] {
+        write(&root.join(file), &serde_json::to_string(&value).unwrap());
+    }
+    let bin = root.join("bin");
+    write(
+        &bin.join("gh"),
+        "#!/bin/sh\nprintf '%s\\n' \"$2\" >> \"$FAKE_API/calls\"\n\
+         case \"$2\" in\n\
+         repos/owner/demo/pulls/7) cat \"$FAKE_API/pr.json\";;\n\
+         repos/owner/demo/compare/*) cat \"$FAKE_API/comparison.json\";;\n\
+         repos/owner/demo/pulls\\?*) cat \"$FAKE_API/closed.json\";;\n\
+         *) exit 5;;\nesac\n",
+    );
+    make_executable(&bin.join("gh"));
+    let output_path = root.join("outputs");
+    write(&output_path, "");
+    write(&root.join("calls"), "");
+    let result = std::process::Command::new("bash")
+        .args([
+            "-eo",
+            "pipefail",
+            "-c",
+            &script(workflow, "Authorize release event"),
+        ])
+        .env(
+            "PATH",
+            format!("{}:{}", bin.display(), std::env::var("PATH").unwrap()),
+        )
+        .env("FAKE_API", root)
+        .env("BASE_BRANCH", "main")
+        .env("GITHUB_REPOSITORY", "owner/demo")
+        .env("GITHUB_EVENT_NAME", "pull_request")
+        .env("GITHUB_EVENT_PATH", root.join("event.json"))
+        .env("GITHUB_REF", "refs/heads/main")
+        .env("GITHUB_OUTPUT", &output_path)
+        .output()
+        .unwrap();
+    (
+        result.status.success(),
+        fs::read_to_string(output_path).unwrap(),
+        fs::read_to_string(root.join("calls")).unwrap(),
+    )
+}
+
+#[test]
+fn only_the_live_exact_merge_can_authorize_publication() {
+    let tmp = repo("workflows = [\"release\"]");
+    generate(tmp.path());
+    let workflow = read(tmp.path(), RELEASE);
+    let pr = release_pr();
+    let (success, outputs, calls) =
+        authorization(&workflow, &pr, &pr, "ahead", &serde_json::json!([pr]));
+    assert!(success, "{outputs}\n{calls}");
+    assert!(
+        outputs.lines().any(|line| line == "publish=true"),
+        "{outputs}"
+    );
+
+    for field in ["merge_commit_sha", "state", "merged"] {
+        let mut changed = pr.clone();
+        changed[field] = match field {
+            "merge_commit_sha" => serde_json::json!("c".repeat(40)),
+            "state" => serde_json::json!("open"),
+            _ => serde_json::json!(false),
+        };
+        let (success, outputs, _) =
+            authorization(&workflow, &pr, &changed, "ahead", &serde_json::json!([]));
+        assert!(!success, "{field}");
+        assert!(!outputs.contains("publish=true"), "{field}: {outputs}");
+    }
+    let (success, outputs, _) =
+        authorization(&workflow, &pr, &pr, "behind", &serde_json::json!([]));
+    assert!(!success);
+    assert!(!outputs.contains("publish=true"));
+
+    for (event, live, closed) in [
+        (pr.clone(), serde_json::Value::Null, serde_json::json!([])),
+        (pr.clone(), pr.clone(), serde_json::json!({})),
+        (
+            pr.clone(),
+            pr.clone(),
+            serde_json::Value::Array(vec![pr.clone(); 100]),
+        ),
+        (
+            {
+                let mut event = pr.clone();
+                event["number"] = serde_json::json!(8);
+                event
+            },
+            pr.clone(),
+            serde_json::json!([]),
+        ),
+    ] {
+        let (success, outputs, _) = authorization(&workflow, &event, &live, "ahead", &closed);
+        assert!(!success);
+        assert!(!outputs.contains("publish=true"));
+    }
+
+    let mut newer = pr.clone();
+    newer["number"] = serde_json::json!(8);
+    newer["merge_commit_sha"] = serde_json::json!("c".repeat(40));
+    newer["merged_at"] = serde_json::json!("2026-12-28T00:01:00Z");
+    let (success, outputs, _) = authorization(
+        &workflow,
+        &pr,
+        &pr,
+        "ahead",
+        &serde_json::json!([newer, pr]),
+    );
+    assert!(!success);
+    assert!(!outputs.contains("publish=true"));
+}
+
+#[test]
+fn forked_or_unrelated_events_do_not_contact_github() {
+    let tmp = repo("workflows = [\"release\"]");
+    generate(tmp.path());
+    let workflow = read(tmp.path(), RELEASE);
+    for (pointer, value) in [
+        ("/head/repo/full_name", serde_json::json!("fork/demo")),
+        ("/head/ref", serde_json::json!("feature")),
+        ("/base/ref", serde_json::json!("other")),
+        ("/merged", serde_json::json!(false)),
+    ] {
+        let mut pr = release_pr();
+        *pr.pointer_mut(pointer).unwrap() = value;
+        let (success, outputs, calls) =
+            authorization(&workflow, &pr, &pr, "ahead", &serde_json::json!([]));
+        assert!(success, "{pointer}");
+        assert!(!outputs.contains("publish=true"), "{pointer}: {outputs}");
+        assert!(calls.is_empty(), "{pointer}: {calls}");
+    }
+}
+
+#[test]
+fn base_events_prepare_but_cannot_reauthorize_publication() {
+    let tmp = repo("workflows = [\"release\"]");
+    generate(tmp.path());
+    let workflow = read(tmp.path(), RELEASE);
+    for event in ["push", "workflow_dispatch"] {
+        for require_publish in ["false", "true"] {
+            for branch in ["main", "other"] {
+                let output = tmp.path().join("base-event-output");
+                fs::write(&output, "").unwrap();
+                let result = std::process::Command::new("bash")
+                    .args([
+                        "-eo",
+                        "pipefail",
+                        "-c",
+                        &script(&workflow, "Authorize release event"),
+                    ])
+                    .env("GITHUB_EVENT_NAME", event)
+                    .env("GITHUB_REF", format!("refs/heads/{branch}"))
+                    .env("BASE_BRANCH", "main")
+                    .env("REQUIRE_PUBLISH", require_publish)
+                    .env("GITHUB_EVENT_PATH", "/event-must-not-be-read")
+                    .env("GITHUB_OUTPUT", &output)
+                    .output()
+                    .unwrap();
+                let outputs = fs::read_to_string(output).unwrap();
+                assert!(!outputs.contains("publish=true"));
+                if require_publish == "true" {
+                    assert!(!result.status.success(), "{event}: {branch}");
+                } else {
+                    assert!(result.status.success(), "{result:?}");
+                    assert_eq!(
+                        outputs,
+                        format!("publish=false\nprepare={}\n", branch == "main")
+                    );
+                }
+            }
+        }
+    }
 }
 
 #[test]

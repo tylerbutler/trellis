@@ -38,16 +38,19 @@ permissions: {}
 %DEFAULTS%
 
 jobs:
+%AUTHORIZE%
+
 %QUALIFY%
 
   publish:
 %NEEDS_QUALIFY%
     # Only a merged, same-repository release PR publishes.
     if: >-
-      %MERGED%
+      needs.authorize.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
 %ARTIFACT_PERMISSION%
     outputs:
       complete: ${{ steps.status.outputs.complete }}
@@ -59,6 +62,8 @@ jobs:
           fetch-depth: 0
 
 %PUBLISH_TOOLS%
+
+%REAUTHORIZE%
 
       # A rerun of a finished release must not publish or move tags again.
       - name: Check this release
@@ -92,12 +97,12 @@ jobs:
 %TAG%
 
   prepare:
-    needs: [publish, tag]
+    needs: [authorize, publish, tag]
     if: >-
-      !cancelled() && (needs.tag.result == 'success'
+      !cancelled() && needs.authorize.outputs.enabled == 'true'
+      && (needs.tag.result == 'success'
       || needs.publish.outputs.complete == 'true'
-      || github.event_name == 'push'
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/%BASE_REF%'))
+      || needs.authorize.outputs.prepare == 'true')
     runs-on: ubuntu-latest
     permissions: {} # the App token does the writing
     steps:

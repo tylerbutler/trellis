@@ -333,6 +333,28 @@ it. The workflow then prepares the next release from the current base branch.
 - Remove other workflows that publish or tag releases, including
   tag-triggered ones.
 
+To install the release workflow without activating it, configure a repository
+variable:
+
+```toml title="gleam.toml"
+[tools.trellis.ci]
+workflows = ["pr", "release"]
+activation_variable = "RELEASES_ENABLED"
+```
+
+Only the literal value `true` enables release jobs. An absent variable,
+`false`, or any other value leaves preparation, qualification, publication
+and tagging inactive. The activation check runs before checkout, project
+commands, event inspection or write credentials. Without this setting,
+generated workflows remain enabled by default.
+
+Before publication, the workflow rereads the merged PR through GitHub. Its
+repository, branches, head and merge commit must still match the event, and
+the merge must belong to the configured base branch. A newer merged release
+PR supersedes the event. API failures and an exhausted bounded search fail
+closed. The publication job repeats these checks after qualification.
+Pushes and manual runs can prepare releases, but cannot publish them.
+
 ### Extending the pipeline
 
 Three settings add your own steps at fixed points. Trellis still decides what

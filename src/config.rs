@@ -83,6 +83,8 @@ pub struct CiConfig {
     /// The branch releases are prepared from and merged to.
     #[serde(default = "default_ci_base")]
     pub base: String,
+    /// Repository variable that must equal `true` before release jobs can run.
+    pub activation_variable: Option<String>,
     /// Run by `release pr` after versions are applied and before the commit.
     pub prepare_command: Option<String>,
     pub qualify: Option<CiQualify>,
@@ -145,6 +147,14 @@ impl CiConfig {
         if self.base.is_empty() || self.base.starts_with('-') || !plain(&self.base) {
             bail!("`ci.base` `{}` is not a plain branch name", self.base);
         }
+        if let Some(name) = &self.activation_variable
+            && (!name.starts_with(|c: char| c.is_ascii_uppercase())
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_'))
+        {
+            bail!("`ci.activation_variable` must be an uppercase repository variable name");
+        }
         if let Some(command) = &self.prepare_command
             && (command.trim().is_empty()
                 || command.chars().any(char::is_control)
@@ -202,6 +212,7 @@ impl CiConfig {
         }
         if !self.workflows.contains(&CiWorkflow::Release) {
             for (key, set) in [
+                ("activation_variable", self.activation_variable.is_some()),
                 ("prepare_command", self.prepare_command.is_some()),
                 ("qualify", self.qualify.is_some()),
                 ("finalize", self.finalize.is_some()),

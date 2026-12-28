@@ -1,0 +1,25 @@
+  authorize:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      enabled: ${{ steps.activation.outputs.enabled }}
+      publish: ${{ steps.event.outputs.publish }}
+      prepare: ${{ steps.event.outputs.prepare }}
+    steps:
+      - name: Check release activation
+        id: activation
+        env:
+          ACTIVATION_VALUE: %ACTIVATION_VALUE%
+        run: |
+          if [ "$ACTIVATION_VALUE" = true ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+%AUTHORIZE_EVENT%

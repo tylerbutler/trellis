@@ -83,14 +83,15 @@ const TAG: &str = "      - name: Tag the published commit
           GITHUB_TOKEN: ${{ github.token }}
         run: trellis tag create --push --github-release";
 
-const TAG_CONDITION: &str = "    needs: publish
-    if: needs.publish.outputs.complete != 'true'";
+const TAG_CONDITION: &str = "    needs: [authorize, publish]
+    if: needs.authorize.outputs.publish == 'true' && needs.publish.outputs.complete != 'true'";
 
 /// Only moving tags are left when the handoff is empty, and those need no
 /// evidence. Any other way to skip `finalize` leaves the release untagged.
-const FINALIZED_TAG_CONDITION: &str = "    needs: [publish, finalize]
+const FINALIZED_TAG_CONDITION: &str = "    needs: [authorize, publish, finalize]
     if: >-
-      !cancelled() && needs.publish.result == 'success'
+      !cancelled() && needs.authorize.outputs.publish == 'true'
+      && needs.publish.result == 'success'
       && needs.publish.outputs.complete != 'true'
       && (needs.finalize.result == 'success' || needs.publish.outputs.packages == '[]')";
 
@@ -479,6 +480,34 @@ fn release_blocks(
     tools: &Tools,
 ) -> Result<Vec<(&'static str, Option<String>)>> {
     let steps = |all: bool| tools.steps((!all).then_some(&[]));
+    let authorization_step = |name: &str, required: bool| {
+        let script = include_str!("ci_generate/authorize.sh")
+            .lines()
+            .map(|line| {
+                if line.is_empty() {
+                    String::new()
+                } else {
+                    format!("          {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        include_str!("ci_generate/authorize-step.yml")
+            .replace("%AUTHORIZE_NAME%", name)
+            .replace("%REQUIRE_PUBLISH%", if required { "true" } else { "false" })
+            .replace("%AUTHORIZE_SCRIPT%", &script)
+    };
+    let activation = ci.activation_variable.as_ref().map_or_else(
+        || "\"true\"".to_string(),
+        |name| format!("${{{{ vars.{name} }}}}"),
+    );
+    let event = authorization_step("Authorize release event", false).replace(
+        "        id: event\n",
+        "        id: event\n        if: steps.activation.outputs.enabled == 'true'\n",
+    );
+    let authorization = include_str!("ci_generate/authorize.yml")
+        .replace("%ACTIVATION_VALUE%", &activation)
+        .replace("%AUTHORIZE_EVENT%", event.trim_end());
     let download = |job: &str| DOWNLOAD.replace("%JOB%", job);
     let artifact = ci
         .qualify
@@ -491,7 +520,7 @@ fn release_blocks(
             check_called(layout, "qualify", &qualify.workflow, &["ref"], artifact)?;
             Ok::<_, anyhow::Error>(format!(
                 "  # Repository checks at the commit to release. They get no secrets.\n  \
-                 qualify:\n    if: >-\n      {MERGED}\n{}\n    uses: {}\n    with:\n      \
+                 qualify:\n    needs: authorize\n    if: >-\n      needs.authorize.outputs.publish == 'true'\n{}\n    uses: {}\n    with:\n      \
                  ref: ${{{{ github.event.pull_request.merge_commit_sha }}}}",
                 permissions(&qualify.permissions),
                 qualify.workflow
@@ -535,7 +564,19 @@ fn release_blocks(
     let when = |condition: bool, text: &str| condition.then(|| text.to_string());
     let prepares = ci.prepare_command.is_some();
     Ok(vec![
-        ("NEEDS_QUALIFY", when(qualify.is_some(), "    needs: qualify")),
+        ("AUTHORIZE", Some(authorization)),
+        (
+            "REAUTHORIZE",
+            Some(authorization_step("Revalidate release authorization", true)),
+        ),
+        (
+            "NEEDS_QUALIFY",
+            Some(if qualify.is_some() {
+                "    needs: [authorize, qualify]".to_string()
+            } else {
+                "    needs: authorize".to_string()
+            }),
+        ),
         ("QUALIFY", qualify),
         ("ARTIFACT_PERMISSION", when(artifact, ACTIONS_READ)),
         (

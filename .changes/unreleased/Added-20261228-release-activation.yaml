@@ -1,0 +1,5 @@
+component: ci
+kind: Added
+body: |-
+  **Generated release workflows can wait for an explicit activation variable.** Set `ci.activation_variable` to a repository variable name; only its literal value `true` enables release jobs. Publication also rechecks the exact merged release PR, base ancestry and superseding releases through GitHub before using publication credentials.
+time: 2026-12-28T00:56:35.446042754-08:00
