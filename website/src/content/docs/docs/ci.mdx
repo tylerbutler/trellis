@@ -512,6 +512,46 @@ do not change, and `finalize` receives the digests of the original upload. If a
 draft GitHub Release already holds evidence with other contents, trellis stops
 instead of replacing it. Delete that draft if you want to keep the new evidence.
 
+#### When a rerun cannot succeed
+
+A rerun uses the workflow and the `TRELLIS_VERSION` from the original run. A fix
+on the base branch, or a newer trellis, does not change it. If the workflow or
+that trellis version caused the failure, finish the release by hand.
+
+Install a trellis version that has the fix, and use a clean checkout of the
+release PR's merge commit. First, check that every package version is on Hex. If
+one is missing, publish it from this checkout with
+`trellis publish --all-untagged`. If you use `artifact_paths`, run
+`trellis ci unpack` on the qualified files before you publish.
+
+Then create the tags and GitHub Releases:
+
+```sh
+git fetch origin
+git switch --detach <merge-commit>
+trellis release status --github-release
+trellis tag create --github-release --dry-run
+trellis tag create --github-release
+```
+
+This pushes the missing tags and publishes the missing GitHub Releases. It uses
+`GITHUB_TOKEN`, or your `gh` login. Tags that already exist do not move, except
+for series tags.
+
+With [`ci.finalize`](#verification-and-signing-after-publishing), do not use `tag create`,
+because it does not attach the evidence. Download the artifact of the `finalize`
+job from the failed run, extract it, and give trellis that directory:
+
+```sh
+trellis release finalize \
+  --packages "$(trellis release handoff | jq -c .packages)" \
+  --evidence <directory>
+```
+
+Run `trellis release status --github-release --check` to confirm that the
+release is complete. Then put the fix on the base branch, for example a newer
+`TRELLIS_VERSION`. That push can prepare the next release.
+
 ### Adopting existing releases
 
 If trellis already wrote a changelog section for a current version that has no
