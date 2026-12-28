@@ -4,7 +4,7 @@ description: >
   Use when the user asks to onboard to trellis, set up trellis, or otherwise mentions onboarding to trellis.
 ---
 
-Onboard the repo to use trellis. This includes adding the trellis config file, converting any existing changelog and
+Onboard the repo to use trellis. This includes adding the trellis config file and migrating any existing changelog and release notes.
 
 ## Initial Setup
 

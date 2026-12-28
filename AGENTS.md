@@ -24,7 +24,7 @@ CLI output or generated documentation.
 - `[tools.trellis]` config keys — `tag_format`, `needs_deps`, `series_tag_format`
 - `--json` object keys — `exit_code`, `duration_ms`, `auto_members`
 - `--json` enum values — `member_glob`, `seed_changelog`, `up_to_date`
-- `schema` payload names — `trellis.changelog_check/1`, `trellis.version_plan/1`
+- `schema` payload names — `trellis.changelog_check/2`, `trellis.version_plan/1`
 - `trellis ci outputs` GitHub Actions output names — `version_files`, `series_tags`
 
 The config table lives inside `gleam.toml`, which spells its own settings
@@ -43,9 +43,10 @@ Free-form table keys (`exclude`, `tasks`, `publish.package_tags_overrides`) are 
 user's to name; a hyphen in one is not a violation, and `doctor` says nothing
 about them.
 
-Config keys released through v0.7.0 keep their kebab-case spelling as a
-`#[serde(alias)]`, reported by `doctor` as a deprecation. These come out at 1.0;
-new keys never get one.
+Kebab-case spellings of config keys are not accepted. The ones released through
+v0.7.0 fail with an error that names the snake_case replacement
+(`REMOVED_KEBAB_KEYS` in `src/config.rs`). Do not add a kebab-case alias for a
+new key.
 
 ## Changelog fragments
 
@@ -115,8 +116,8 @@ indentation from its **first** line, so write the first paragraph at 2 spaces an
 every later one at **4** — that lands as the 2-space markdown indent. A line at
 6+ spaces becomes a code block; a line at 2 becomes a sibling bullet.
 
-- The lead-in is one sentence, ≤ ~15 words, naming the command, flag, or key and
-  what it now does. For a small change it is the whole entry.
+- The lead-in is one short sentence naming the command, flag, or key and what it
+  now does. For a small change it is the whole entry.
 - Keep what a reader acts on: the change, its user-visible consequence, the
   migration, flags and keys by name, and edge cases they can actually hit.
 - Cut the design rationale — why this shape, what was rejected, how it is
@@ -125,9 +126,8 @@ every later one at **4** — that lands as the 2-space markdown indent. A line a
 - End a `Major` entry with the concrete migration: old spelling → new, or the
   `jq` change.
 - Use current spellings in prose: snake_case keys, "package" not "project".
-- 40–90 words for most entries. A `Major` entry may run to ~160, because the
-  migration is load-bearing and does not compress — but the extra budget buys
-  old→new spellings and reachable edge cases, never rationale.
+- Keep entries short enough to scan in a long release. A `Major` entry may run
+  longer to fit old→new spellings and reachable edge cases, never rationale.
 
 ## Conventions
 
