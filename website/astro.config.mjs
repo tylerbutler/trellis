@@ -42,6 +42,10 @@ export default defineConfig({
               link: "/docs/publishing/#bundling-private-dependencies",
             },
             { label: "CI recipes", slug: "docs/ci" },
+            {
+              label: "Generated workflows",
+              link: "/docs/ci/#generated-workflows",
+            },
           ],
         },
         {

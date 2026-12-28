@@ -17,6 +17,10 @@ before retrying an upload.
 trellis release pr [--base <branch>] [--branch <branch>] [--pre <label|none>] [--set <pkg=version>] [--bump <pkg=level>] [--resume] [--auto-pre] [--skip-unchanged] [--prepare-command <command>] [--json | --github-output]
 trellis tag plan [--json] [--force=adopt]
 trellis tag create [--push] [--github-release] [--force=adopt]
+trellis release bootstrap [--push] [--github-release] [--dry-run]
+trellis release status [--github-release] [--check] [--json | --github-output]
+trellis release handoff [--github-output]
+trellis release finalize --packages <json> --evidence <dir>
 trellis publish <pkg | --tag <tag> | --all-untagged> [--dry-run] [--report <path>]
 trellis lockfile refresh [--package <pkg>]
 ```
@@ -351,6 +355,25 @@ because it names a package but no particular version.
 Repository tags identify repository snapshots rather than package
 releases, so neither `publish --tag` nor `ci tag-package` resolves them.
 
+### Tagging versions you already released
+
+When you adopt trellis, your packages can already have the right versions and
+changelogs but no tags in trellis's format. `release bootstrap` creates the
+missing tags without a version bump or changelog fragments:
+
+```sh
+# Check out the commit that released the current versions, then preview.
+trellis release bootstrap --github-release --dry-run
+trellis release bootstrap --github-release
+```
+
+It tags the checked-out commit, so check first that every current version was
+released from there. Omit `--github-release` to skip GitHub Releases, and pass
+`--push` to push the tags. With neither flag, the tags stay local.
+
+`release bootstrap` is an alias for `tag create` and accepts the same flags.
+After the first run, use the normal release flow.
+
 ### Primary package releases
 
 Set one package's releases as the repository's Latest, even when other packages
@@ -495,6 +518,55 @@ require workflow-write permission when the original revision's workflow files
 differ from the default branch. The Actions `GITHUB_TOKEN` cannot grant that
 permission; use an appropriately scoped App or personal access token for that
 recovery case.
+
+### Checking that a release finished
+
+`release status` compares released versions with the tags on origin. It creates
+and moves nothing, so you can run it at any time:
+
+```console
+$ trellis release status --github-release
+lat_core: 1.3.0 needs tag lat_core-v1.3.0
+```
+
+| Flag | Effect |
+| --- | --- |
+| `--github-release` | Also require a published GitHub Release for each exact tag. Needs a GitHub token. |
+| `--check` | Exit `1` when anything is missing. |
+| `--json`, `--github-output` | Emit the [result for scripts](/docs/json-output/#the-payloads). Use one or the other. |
+
+In your own release workflow, use it to wait for one release to finish before
+you prepare the next:
+
+```yaml
+- id: status
+  env:
+    GITHUB_TOKEN: ${{ github.token }}
+  run: trellis release status --github-release --github-output >> "$GITHUB_OUTPUT"
+- if: steps.status.outputs.complete == 'true'
+  run: trellis release pr --resume --auto-pre --skip-unchanged
+  env:
+    GITHUB_TOKEN: ${{ steps.app-token.outputs.token }} # your GitHub App token
+```
+
+A package that trellis has never released is not reported. See
+[when a release is complete](/docs/ci/#when-a-release-is-complete) for the exact
+rules. The generated workflows already make this check.
+
+### Signing evidence
+
+To verify or sign packages between publishing and tagging, set
+[`ci.finalize`](/docs/ci/#verification-and-signing-after-publishing) and let the
+generated publish workflow run these two commands:
+
+- `release handoff` lists the published packages whose release is not finished,
+  with the SHA-256 digest of each tarball from Hex.
+- `release finalize` tags those packages and attaches your evidence files to
+  their GitHub Releases. It tags nothing if a package has no evidence or has
+  changed since the handoff.
+
+You run them by hand only to
+[finish a release that a rerun cannot](/docs/ci/#when-a-rerun-cannot-succeed).
 
 ## Publishing to Hex
 
@@ -825,5 +897,6 @@ Trellis supports both; the difference is policy, not tooling:
 | Tag, then publish | Release PR merges → `tag create --push` → each pushed tag triggers a workflow running `publish --tag "$GITHUB_REF_NAME"`. |
 | Publish, then tag | Release PR merges → `publish --all-untagged` (one run, topologically ordered) → `tag create --push --github-release` records what shipped. |
 
-[`trellis ci generate`](/docs/ci/#the-release-pipeline) writes a
-publish-then-tag workflow with candidate/promotion controls and recovery.
+[`trellis ci generate`](/docs/ci/#the-release-pipeline) writes the
+publish-then-tag flow as two workflows, with candidate and promotion controls
+and recovery.
