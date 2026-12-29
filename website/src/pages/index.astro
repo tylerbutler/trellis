@@ -206,9 +206,8 @@ exact_tag_format = "{name}-v{version}"`;
         <li>
           <h3>The full pipeline</h3>
           <p>
-            <code>ci</code>, <code>changelog check</code>, and{" "}
-            <code>release pr</code> generate matrices, check changelog coverage,
-            and prepare release pull requests for GitHub Actions.
+            <code>ci generate</code> writes GitHub Actions workflows that check
+            pull requests, prepare releases, then publish and tag them on merge.
           </p>
           <a href="/docs/ci/">Read the CI recipes →</a>
         </li>

@@ -62,8 +62,10 @@ Start with task running and add release commands when you need them:
   in dependency order. Use
   [source bundling](/docs/publishing/#bundling-private-dependencies) to include
   private workspace dependencies without publishing them as separate Hex packages.
-- **The full pipeline.** `ci`, `changelog check`, and `release pr` generate
-  GitHub Actions matrices, check changelog coverage, and prepare release PRs.
+- **The full pipeline.** [`ci generate`](/docs/ci/#generated-workflows) writes
+  GitHub Actions workflows that check PRs, prepare release PRs, and publish and
+  tag them when they merge. To write your own, use `ci matrix`,
+  `changelog check`, and `release pr`.
 
 Use [structured output](/docs/json-output/) to integrate these commands with
 your scripts. JSON payloads have versioned schemas; `trellis ci` also emits
@@ -87,9 +89,9 @@ GitHub Actions matrices and output records.
 | [Configuration](/docs/configuration/) | The `[tools.trellis]` table: members, task-scoped exclusions, custom tasks, changelog and publish settings. |
 | [Task running](/docs/task-running/) | `run` and `exec`: built-in and custom tasks, graph-parallel scheduling, selecting packages with `--since`. |
 | [Changelog & versioning](/docs/changelog/) | TOML change fragments, PR enforcement, planning and applying version bumps. |
-| [Publishing](/docs/publishing/) | Release PRs, per-package tags, Hex dependency rewriting, and source bundling for private dependencies. |
+| [Publishing](/docs/publishing/) | Release PRs, per-package tags, GitHub Releases, release status, Hex dependency rewriting, and source bundling for private dependencies. |
 | [Dependency pinning](/docs/pinning/) | `trellis pin`: git dependency refs rewritten to commit SHAs, updated as a reviewable diff, checked for force-moves. |
-| [CI recipes](/docs/ci/) | GitHub Actions workflows: affected-only matrices, PR gates, and the release pipeline. |
+| [CI recipes](/docs/ci/) | GitHub Actions: generated PR and release workflows, affected-only matrices, PR gates, and recovery. |
 | [JSON output](/docs/json-output/) | What the `--json` payloads guarantee: the `schema` field, what stability guarantees, and where it stops. |
 | [Compatibility](/docs/compatibility/) | The exit-code contract, what semver covers, and the minimum supported Rust version. |
 | [CLI reference](/docs/reference/) | Every command, flag, and argument, generated from the CLI itself. |

@@ -18,9 +18,17 @@ export const prepare_workflow = current(prepare_example);
 export const publish_workflow = current(publish_example);
 
 Use trellis in GitHub Actions to select packages for tests, check changelog
-coverage, and prepare releases. To have trellis write the PR and release
-workflows, start with [generated workflows](#generated-workflows). Its CI commands emit matrices and output
-records that workflows can consume.
+coverage, and publish releases. There are two ways to set it up:
+
+- **Generate the workflows.** `trellis ci generate` writes the PR gate and the
+  release pipeline, and keeps them current. Start with
+  [generated workflows](#generated-workflows).
+- **Write your own.** Use the recipes below for a
+  [test matrix](#an-affected-only-test-matrix), [PR gates](#pr-gates), and
+  [workspace outputs](#workspace-facts-as-outputs).
+
+You can combine them: the generated files do not build or test your packages, so
+the test matrix is useful either way.
 
 ## Installing trellis
 
