@@ -1,6 +1,6 @@
 [tools]
 # Renders and checks the managed files listed in factory/managed-files.json.
-"github:tylerbutler/acme" = "0.13.0"
+"github:tylerbutler/acme" = "0.14.0"
 # Also used by the acme-managed release-intent workflow.
 # Managed by Acme. The changie release-intent integration requires this version.
 changie = "1.27.0"

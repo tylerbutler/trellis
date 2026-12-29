@@ -1,10 +1,5 @@
 [
   {
-    "color": "B60205",
-    "description": "A human decision or prerequisite is missing",
-    "name": "blocked"
-  },
-  {
     "color": "D73A4A",
     "description": "An existing behavior is incorrect",
     "name": "bug"
@@ -23,11 +18,6 @@
     "color": "D4C5F9",
     "description": "Needs an explicit spec and acceptance scenarios",
     "name": "needs-spec"
-  },
-  {
-    "color": "0E8A16",
-    "description": "Owner-approved scope; only the owner may apply",
-    "name": "ready-for-agent"
   },
   {
     "color": "C5DEF5",

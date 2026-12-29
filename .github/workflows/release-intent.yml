@@ -95,11 +95,9 @@ jobs:
         with:
           version: auto
           changie-version: ${{ steps.trusted-version.outputs.action-version }}
-          version-files: |
-            Cargo.toml:package.version
           pr-title-template: "chore(release): {version}"
           base: main
           branch-template: release/next
           labels: ""
           token: ${{ steps.app-token.outputs.token }}
-          post-batch-command: cargo update --workspace
+          post-batch-command: "test ! -L Cargo.toml && test ! -L Cargo.lock && { if test -f Cargo.toml && test -f Cargo.lock; then cargo update --workspace; fi; }"
