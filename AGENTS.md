@@ -184,7 +184,7 @@ and validate with `dist plan`.
 
 ## Factory management
 
-`factory/factory.toml` pins acme 0.14.0. Install the project tools with
+`factory/factory.toml` pins acme 0.17.0. Install the project tools with
 `mise install`. Acme owns the files listed in `factory/managed-files.json`
 and the Changie pin in `mise.toml`; change the factory config and regenerate
 instead of editing managed outputs.
