@@ -66,3 +66,9 @@ newlines:
     beforeComponent: 1
     beforeKind: 1
     endOfVersion: 1
+# `changie merge` applies these. The acme release workflow relies on this entry
+# to bump the crate version, then refreshes `Cargo.lock` itself.
+replacements:
+    - path: Cargo.toml
+      find: '^version = ".*"$'
+      replace: 'version = "{{.VersionNoPrefix}}"'

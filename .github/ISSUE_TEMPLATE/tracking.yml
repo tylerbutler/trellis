@@ -1,0 +1,45 @@
+name: Tracking issue
+description: Coordinate related work and prerequisites. Do not assign this issue to a builder.
+labels: [tracking]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: State the shared outcome. This issue coordinates work; child tasks need separate build approval.
+    validations:
+      required: true
+  - type: textarea
+    id: completion
+    attributes:
+      label: Completion checks
+      description: State the checks that must pass before this tracker can close.
+    validations:
+      required: true
+  - type: textarea
+    id: children
+    attributes:
+      label: Child issues
+      description: Link child tasks in a checklist. This field can be empty when you open the tracker.
+      placeholder: |
+        - [ ] #ISSUE_NUMBER — bounded task
+    validations:
+      required: false
+  - type: textarea
+    id: spec
+    attributes:
+      label: Spec and prerequisites
+      description: Link applicable specs and prerequisites. A merged spec does not make this tracker a build task.
+      placeholder: |
+        Spec: https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md
+        Spec PR: https://github.com/OWNER/REPO/pull/NUMBER
+        Prerequisites:
+    validations:
+      required: false
+  - type: textarea
+    id: non-goals
+    attributes:
+      label: Non-goals
+      description: State what this tracker does not cover. Do not apply ready-for-agent or assign a builder to it.
+    validations:
+      required: true

@@ -21,10 +21,10 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # ratchet:Swatinem/rust-cache@v2
       - name: Format
-        run: cargo fmt --check
+        run: cargo +stable fmt --check
       - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo +stable clippy --all-targets -- -D warnings
       - name: Minimum Rust
         run: cargo +1.88 check --locked
       - name: Test
-        run: cargo test
+        run: cargo +stable test

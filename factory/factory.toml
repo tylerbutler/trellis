@@ -1,0 +1,63 @@
+[acme]
+schema_version = 2
+version = "0.14.0"
+repository = "tylerbutler/trellis"
+
+[acme.github.repository]
+allow_auto_merge = false
+allow_merge_commit = false
+allow_rebase_merge = false
+allow_squash_merge = true
+delete_branch_on_merge = true
+has_projects = true
+has_wiki = false
+
+[acme.github.ruleset]
+name = "main"
+target_ref = "refs/heads/main"
+bypass_actors = []
+dismiss_stale_reviews_on_push = true
+required_linear_history = true
+required_review_thread_resolution = true
+
+[acme.modules.toolchain]
+enabled = true
+implementation = "mise"
+
+[acme.modules.ci]
+enabled = true
+management = "existing"
+checks = [{ context = "test", integration_id = 15368 }]
+
+[acme.modules.merge]
+enabled = true
+required_approvals = 0
+require_extra_approval_for_unattributed_changes = false
+
+[acme.modules.issue_forms]
+enabled = true
+blank_issues_enabled = false
+
+[acme.modules.intake]
+enabled = false
+roles = ["admin"]
+
+[acme.modules.intake.engine]
+provider = "copilot"
+inference_token_secret = "GH_PAT"
+max_ai_credits_per_run = 5000
+
+[acme.modules.build_cloud]
+enabled = false
+assignment_token_secret = "GH_PAT"
+builder_model = "gpt-6.1-sol"
+
+[acme.modules.build_cloud.engine]
+provider = "copilot"
+inference_token_secret = "GH_PAT"
+max_ai_credits_per_run = 5000
+
+[acme.modules.release_intent]
+enabled = true
+implementation = "changie"
+pr_title_template = "chore(release): {version}"
