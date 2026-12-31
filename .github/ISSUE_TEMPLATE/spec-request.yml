@@ -15,21 +15,21 @@ body:
     id: goal
     attributes:
       label: Goal
-      description: Link the brief or issue and state the intended outcome.
+      description: Link the brief or issue and state what the spec must settle. The spec states the implementation goal.
     validations:
       required: true
   - type: textarea
     id: acceptance
     attributes:
       label: Acceptance scenarios
-      description: Specify inputs, outputs and pass criteria for every proposed stage.
+      description: List checks for the finished spec. Put the checks for the implementation in the spec, not here.
     validations:
       required: true
   - type: textarea
     id: spec
     attributes:
       label: Spec and prerequisites
-      description: Link context and prerequisites. A prospective spec need not exist for spec authoring. Do not include an explicit Spec PR.
+      description: Link context and prerequisites. A prospective spec need not exist for spec authoring. Do not include an explicit Spec PR. The spec PR closes this issue; a separate issue tracks the implementation, and the spec names it.
       placeholder: |
         Spec: https://github.com/OWNER/REPO/blob/DEFAULT_BRANCH/docs/specs/NAME.md
         Prerequisites:

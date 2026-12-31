@@ -1,6 +1,6 @@
 {
   "format_version": 2,
-  "acme_version": "0.14.0",
+  "acme_version": "0.17.0",
   "entries": [
     {
       "module": "issue-forms",
@@ -20,7 +20,7 @@
     {
       "module": "issue-forms",
       "path": ".github/ISSUE_TEMPLATE/spec-request.yml",
-      "sha256": "1c81f55b1e7da8a44cb6e16b2693690c9e41a8bcd4b0cfd845cb636ddc1202f7"
+      "sha256": "f27be253944ae1ee5db143e0f6a28d547df64a4081eb96f1765863dd88bba5cb"
     },
     {
       "module": "issue-forms",
@@ -40,12 +40,12 @@
     {
       "module": "release_intent",
       "path": ".github/workflows/changelog-check.yml",
-      "sha256": "57e573016fd77dda5b0b0cd9f3ea78a4cadfc919e30183622f4c03d27aebdc75"
+      "sha256": "b7914c84472a47241da3a90e2122661fd1c2d580fadd9b4fe689df64b84b7e2d"
     },
     {
       "module": "release_intent",
       "path": ".github/workflows/release-intent.yml",
-      "sha256": "d5d52be1ed4410317c2bd17c8f12d41f05dc75090823a59875d09ad638ae6885"
+      "sha256": "060606b551b96c26fcd7a9cd5da643c516df15c995f33811fe0fb71b19fab069"
     }
   ],
   "settings": [
