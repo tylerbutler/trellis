@@ -6,7 +6,11 @@ versionExt: md
 versionFormat: '## {{.Version}} - {{.Time.Format "2006-01-02"}}'
 componentFormat: '### {{.Component}}'
 kindFormat: '#### {{.Kind}}'
-changeFormat: '- {{.Body}}'
+# The PR link follows the first paragraph, because a body can end in a code block.
+# The acme release workflow sets Custom.PR.
+changeFormat: |-
+    - {{(splitn "\n" 2 .Body)._0}}{{with .Custom.PR}} ([#{{.}}](https://github.com/tylerbutler/trellis/pull/{{.}})){{end}}{{with (splitn "\n" 2 .Body)._1}}
+    {{.}}{{end}}
 body:
     block: true
     minLength: 1
